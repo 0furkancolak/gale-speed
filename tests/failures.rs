@@ -11,7 +11,7 @@ use common::{
     RunningServer, accepted_token, client_command, read_response, request, run_client, stderr, tcp_upload,
     udp_upload, wait_for_exit,
 };
-use net_speed::protocol::{self, Rejection, Response};
+use gale_speed::protocol::{self, Rejection, Response};
 
 const LONG_TEST_SECS: u16 = 300;
 
@@ -158,7 +158,7 @@ fn client_names_a_foreign_service() {
         stream.write_all(b"SSH-2.0-OpenSSH_9.9\r\n").unwrap();
         thread::sleep(Duration::from_secs(2));
     });
-    assert_client_fails(address, &[], "not a net-speed server");
+    assert_client_fails(address, &[], "not a gale-speed server");
 }
 
 #[test]

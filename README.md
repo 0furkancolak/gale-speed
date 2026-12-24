@@ -1,4 +1,4 @@
-# net-speed
+# gale-speed
 
 İki makine arasındaki ağın hızını ve kaybını ölçen küçük bir komut satırı programı (küçük iperf3).
 
@@ -16,15 +16,15 @@ cargo build --release
 Bir makinede sunucu açılır. Varsayılan adres `127.0.0.1` olduğu için başka makinelerden erişim ayrıca belirtilir:
 
 ```sh
-net-speed server --bind 0.0.0.0
+gale-speed server --bind 0.0.0.0
 ```
 
 Diğer makineden ölçüm yapabilirsiniz (`192.168.1.20` örnek bir adrestir):
 
 ```sh
-net-speed client 192.168.1.20                              # TCP, önce gönderme sonra alma
-net-speed client 192.168.1.20 --direction download         # yalnızca sunucudan istemciye
-net-speed client 192.168.1.20 --udp --rate 50M --duration 5
+gale-speed client 192.168.1.20                              # TCP, önce gönderme sonra alma
+gale-speed client 192.168.1.20 --direction download         # yalnızca sunucudan istemciye
+gale-speed client 192.168.1.20 --udp --rate 50M --duration 5
 ```
 
 Aynı makinede (loopback) alınmış gerçek bir çıktı:

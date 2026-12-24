@@ -12,7 +12,7 @@ use crate::settings::{Direction, TestSettings, Transport, UdpSettings};
 #[cfg(test)]
 mod tests;
 
-const MAGIC: [u8; 4] = *b"NSPD";
+const MAGIC: [u8; 4] = *b"GALE";
 const VERSION: u8 = 1;
 
 pub const REQUEST_LENGTH: usize = 19;
@@ -134,7 +134,7 @@ pub fn encode_response(response: Response) -> Vec<u8> {
 pub fn decode_response(message: &[u8; RESPONSE_LENGTH]) -> Result<Response> {
     let mut fields = Fields(message);
     if fields.array() != Ok(MAGIC) {
-        return Err(Error::InvalidMessage("this is not a net-speed server"));
+        return Err(Error::InvalidMessage("this is not a gale-speed server"));
     }
     // A server of another version still explains itself through the status field.
     let _version = fields.u8()?;

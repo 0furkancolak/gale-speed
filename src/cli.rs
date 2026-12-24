@@ -10,8 +10,8 @@ mod tests;
 
 pub const USAGE: &str = "\
 Usage:
-  net-speed server [--bind ADDRESS] [--port PORT]
-  net-speed client HOST [--port PORT] [--direction upload|download|both]
+  gale-speed server [--bind ADDRESS] [--port PORT]
+  gale-speed client HOST [--port PORT] [--direction upload|download|both]
                    [--duration SECONDS] [--udp [--rate RATE] [--payload BYTES]]
 
 Server options:

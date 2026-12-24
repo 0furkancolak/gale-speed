@@ -1,9 +1,9 @@
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use net_speed::cli::{self, Command};
-use net_speed::error::{Error, Result};
-use net_speed::{client, server};
+use gale_speed::cli::{self, Command};
+use gale_speed::error::{Error, Result};
+use gale_speed::{client, server};
 
 const RUNTIME_FAILURE: u8 = 1;
 const USAGE_FAILURE: u8 = 2;

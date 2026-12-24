@@ -6,10 +6,10 @@ use std::net::{SocketAddr, TcpStream};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use net_speed::protocol::{self, RESPONSE_LENGTH, Response};
-use net_speed::settings::{Direction, TestSettings, Transport, UdpSettings};
+use gale_speed::protocol::{self, RESPONSE_LENGTH, Response};
+use gale_speed::settings::{Direction, TestSettings, Transport, UdpSettings};
 
-const PROGRAM: &str = env!("CARGO_BIN_EXE_net-speed");
+const PROGRAM: &str = env!("CARGO_BIN_EXE_gale-speed");
 const PATIENCE: Duration = Duration::from_secs(20);
 
 /// A server process on a free loopback port that is stopped with the test.

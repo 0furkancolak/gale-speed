@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "net-speed"
+name = "gale-speed"
 version = "0.1.0"

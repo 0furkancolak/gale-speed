@@ -10,8 +10,8 @@ use std::time::Duration;
 use common::{
     RunningServer, accepted_token, assert_success, read_array, request, run_client, stdout, udp_upload,
 };
-use net_speed::protocol::{UDP_READY, UdpReport};
-use net_speed::udp::datagram::{DatagramWriter, hello};
+use gale_speed::protocol::{UDP_READY, UdpReport};
+use gale_speed::udp::datagram::{DatagramWriter, hello};
 
 fn interval_lines(text: &str) -> usize {
     text.lines().filter(|line| line.contains(" - ") && line.ends_with("bit/s")).count()
