@@ -1,4 +1,4 @@
-# net-speed
+# gale-speed
 
 İki makine arası hız ve kayıp ölçer (küçük iperf3).
 
