@@ -164,7 +164,7 @@ impl UdpChannel<'_> {
     }
 
     fn send_paced(&self, progress: &mut Progress) -> Result<u64> {
-        let pacing = Pacing::new(&self.settings);
+        let pacing = Pacing::new(&self.settings, self.duration);
         let mut writer = DatagramWriter::new(self.token, self.settings.payload_bytes);
         let start = Instant::now();
         let end = start + self.duration;
@@ -176,7 +176,7 @@ impl UdpChannel<'_> {
             if peer_check.is_due(now) {
                 self.ensure_peer_is_present()?;
             }
-            let due = start + pacing.send_offset(sent);
+            let due = pacing.send_offset(sent).map_or(end, |offset| start + offset);
             if due > now {
                 sleep_towards(due.min(end));
             } else if self.transmit(writer.data(sent, now.duration_since(start)))? {

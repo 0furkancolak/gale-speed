@@ -38,8 +38,9 @@ fn lines_reach_the_output_in_order() {
     log.write("first".to_owned());
     log.write("second".to_owned());
     drop(log);
-    let text: Vec<u8> = written.iter().flatten().collect();
-    assert_eq!(text, b"first\nsecond\n");
+    let text = String::from_utf8(written.iter().flatten().collect()).unwrap();
+    let messages: Vec<&str> = text.lines().map(|line| line.split_once("Z ").unwrap().1).collect();
+    assert_eq!(messages, ["first", "second"]);
 }
 
 #[test]

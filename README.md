@@ -7,7 +7,7 @@
 
 ## Çalıştırma
 
-Rust 1.97 ile derlenip denendi (`edition = "2024"` en az 1.85 ister). Standart kütüphane dışında bağımlılık yoktur.
+Rust 1.97 ile derlenip denendi (daha eski sürümler denenmedi). Standart kütüphane dışında bağımlılık yoktur.
 
 ```sh
 cargo build --release
@@ -31,21 +31,21 @@ Aynı makinede (loopback) alınmış gerçek bir çıktı:
 
 ```text
 TCP upload with 127.0.0.1:5333, 3 s
-     0.0 -   1.0 s      3.45 GB   27.60 Gbit/s
-     1.0 -   2.0 s      3.20 GB   25.57 Gbit/s
-     2.0 -   3.0 s      3.45 GB   27.60 Gbit/s
-  Summary: 10.10 GB received in 3.00 s, 26.92 Gbit/s
+     0.0 -   1.0 s      3.01 GB   24.05 Gbit/s
+     1.0 -   2.0 s      3.83 GB   30.67 Gbit/s
+     2.0 -   3.0 s      3.55 GB   28.44 Gbit/s
+  Summary: 10.40 GB received in 3.00 s, 27.72 Gbit/s
 TCP download with 127.0.0.1:5333, 3 s
-     0.0 -   1.0 s      3.89 GB   31.13 Gbit/s
-     1.0 -   2.0 s      3.65 GB   29.18 Gbit/s
-     2.0 -   3.0 s      3.57 GB   28.59 Gbit/s
-  Summary: 11.11 GB received in 3.00 s, 29.63 Gbit/s
+     0.0 -   1.0 s      4.04 GB   32.36 Gbit/s
+     1.0 -   2.0 s      2.96 GB   23.71 Gbit/s
+     2.0 -   3.0 s      3.50 GB   27.98 Gbit/s
+  Summary: 10.51 GB received in 3.00 s, 28.01 Gbit/s
 UDP upload with 127.0.0.1:5333, 2 s, target 50.00 Mbit/s, 1200 byte packets
      0.0 -   1.0 s      6.25 MB   50.01 Mbit/s
-     1.0 -   2.0 s      6.25 MB   50.00 Mbit/s
+     1.0 -   2.0 s      6.25 MB   49.99 Mbit/s
   Summary: 50.00 Mbit/s sent, 50.00 Mbit/s received
-  Lost 0 of 10417 packets (0.00%)
-  Reordered 0, duplicates 0, jitter 0.002 ms
+  Lost 0 of 10416 packets (0.00%)
+  Reordered 0, duplicates 0, jitter 0.001 ms
 ```
 
 | Seçenek | Anlamı | Varsayılan |
@@ -55,10 +55,12 @@ UDP upload with 127.0.0.1:5333, 2 s, target 50.00 Mbit/s, 1200 byte packets
 | `client --direction` | `upload`, `download` veya `both` | `both` |
 | `client --duration` | her testin süresi, 1-300 saniye | `10` |
 | `client --udp` | TCP yerine UDP ölçümü | kapalı |
-| `client --rate` | UDP hedef hızı, 10K-10G bit/s (`K`, `M`, `G` ondalıktır) | `10M` |
+| `client --rate` | UDP hedef hızı, 10K-10G bit/s, tam sayı (1,5M yerine `1500K`; `K`, `M`, `G` ondalıktır) | `10M` |
 | `client --payload` | UDP yük boyutu, 64-8972 bayt | `1200` |
 
 Çıkış kodu başarıda `0`, çalışma hatasında `1`, yanlış argümanda `2` olur. Sunucu `Ctrl-C` ile kapatılır. Güvenlik duvarında seçilen portun hem TCP hem UDP için açık olması gerekir.
+
+Sürümü `gale-speed --version` ile görebilirsiniz. Sunucu her testi standart hataya UTC zamanıyla yazar.
 
 ## Nasıl çalışır
 
@@ -82,6 +84,7 @@ Kod düzeni: `cli` argümanlar, `settings` sınırlar, `protocol` mesaj biçimle
 - Tek TCP akışı kullanılır. Paralel akış, aynı anda iki yön, pencere boyutu ayarı, yeniden iletim sayısı ve JSON çıktısı yoktur.
 - Ara satırlar istemcide görünür. Gönderme yönünde işletim sistemine teslim edilen veriyi gösterir, bu yüzden özetten biraz farklı olabilir. UDP ara satırlarında yalnızca hız vardır, kayıp özettedir.
 - UDP hızı yalnızca UDP yükünü sayar, IP ve UDP başlıkları dahil değildir. Alma tamponu işletim sisteminin varsayılanıdır; yüksek hedef hızlarda görülen kayıp ağdan değil alıcı makineden kaynaklanabilir.
+- UDP yalnızca tam paket gönderir. Çok düşük hızda ve kısa testte gerçekleşen hız bu yüzden hedefin altında kalabilir. Hedef, süre boyunca tek pakete bile yetmiyorsa yine de bir paket gönderilir ve hedef aşılır.
 - 8192 sıra numarasından daha geç gelen paket kayıp sayılır. Testin son paketinden sonra hat yarım saniye sessiz kalınca ölçüm biter, daha sonra gelenler de kayıp sayılır.
 - UDP testinde istemcinin TCP ve UDP trafiği sunucuya aynı IP adresinden ulaşmalıdır.
 

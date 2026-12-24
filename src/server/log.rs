@@ -1,6 +1,9 @@
 use std::io::{self, Write};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread;
+use std::time::SystemTime;
+
+use super::timestamp::utc;
 
 #[cfg(test)]
 mod tests;
@@ -21,7 +24,8 @@ impl Log {
         Ok(Self { lines: sender })
     }
 
-    pub fn write(&self, line: String) {
+    pub fn write(&self, message: String) {
+        let line = format!("{} {message}", utc(SystemTime::now()));
         let _ = self.lines.try_send(line);
     }
 }

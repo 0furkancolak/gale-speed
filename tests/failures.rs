@@ -215,6 +215,14 @@ fn client_reports_a_refused_connection() {
 }
 
 #[test]
+fn version_is_printed() {
+    let program = env!("CARGO_BIN_EXE_gale-speed");
+    let output = std::process::Command::new(program).arg("--version").output().unwrap();
+    common::assert_success(&output);
+    assert_eq!(common::stdout(&output), concat!("gale-speed ", env!("CARGO_PKG_VERSION"), "\n"));
+}
+
+#[test]
 fn wrong_arguments_exit_with_the_usage_code() {
     let server = SocketAddr::from(([127, 0, 0, 1], 1));
     let output = run_client(server, &["--duration", "0"]);

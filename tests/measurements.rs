@@ -98,3 +98,12 @@ fn second_client_waits_or_is_told_that_the_server_is_busy() {
     assert!(common::stderr(&refused).contains("busy"), "{}", common::stderr(&refused));
     assert_success(&long_test.join().unwrap());
 }
+
+#[test]
+fn low_udp_rate_is_not_exceeded_in_a_short_test() {
+    let server = RunningServer::start();
+    let output = run_client(server.address, &["--udp", "--rate", "10K", "--duration", "1"]);
+    assert_success(&output);
+    let text = stdout(&output);
+    assert_eq!(text.matches("Summary: 9.60 kbit/s sent, 9.60 kbit/s received").count(), 2, "{text}");
+}

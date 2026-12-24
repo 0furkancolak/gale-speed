@@ -77,3 +77,16 @@ fn broken_command_lines_are_refused() {
         assert!(parse_line(line).is_err(), "accepted {line:?}");
     }
 }
+
+#[test]
+fn version_is_a_command_of_its_own() {
+    assert_eq!(parse_line("--version"), Ok(Command::Version));
+    assert_eq!(parse_line("-V"), Ok(Command::Version));
+}
+
+#[test]
+fn fractional_rate_is_refused_with_a_usable_example() {
+    let message = parse_line("client host --udp --rate 1.5M").unwrap_err();
+    assert!(message.contains("whole number") && message.contains("1500K"), "{message}");
+    assert!(parse_line("client host --udp --rate 1500K").is_ok());
+}

@@ -29,6 +29,7 @@ fn execute(command: Command) -> Result<()> {
     let mut output = io::stdout();
     match command {
         Command::Help => writeln!(output, "{}", cli::USAGE).map_err(Error::Output),
+        Command::Version => writeln!(output, "{}", cli::VERSION).map_err(Error::Output),
         Command::Server(options) => server::run(&options, &mut output),
         Command::Client(options) => client::run(&options, &mut output),
     }

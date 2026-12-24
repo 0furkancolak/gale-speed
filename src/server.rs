@@ -21,6 +21,7 @@ use slot::Slots;
 
 mod log;
 mod slot;
+mod timestamp;
 
 const MAX_CONNECTIONS: usize = 32;
 const CONCURRENT_TESTS: usize = 1;

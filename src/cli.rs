@@ -10,6 +10,7 @@ mod tests;
 
 pub const USAGE: &str = "\
 Usage:
+  gale-speed --version
   gale-speed server [--bind ADDRESS] [--port PORT]
   gale-speed client HOST [--port PORT] [--direction upload|download|both]
                    [--duration SECONDS] [--udp [--rate RATE] [--payload BYTES]]
@@ -26,6 +27,8 @@ Client options:
   --rate RATE          UDP target in bits per second, such as 500K, 20M, 1G (default 10M)
   --payload BYTES      UDP payload size, 64 to 8972 (default 1200)";
 
+pub const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"));
+
 const DEFAULT_PORT: u16 = 5210;
 const DEFAULT_DURATION_SECS: u16 = 10;
 const DEFAULT_RATE_BPS: u64 = 10_000_000;
@@ -35,6 +38,7 @@ const DEFAULT_PAYLOAD_BYTES: u16 = 1200;
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Help,
+    Version,
     Server(ServerOptions),
     Client(ClientOptions),
 }
@@ -81,6 +85,7 @@ pub fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Command, Strin
     }
     let mut remaining = arguments.into_iter();
     match remaining.next().as_deref() {
+        Some("--version" | "-V") => Ok(Command::Version),
         Some("server") => parse_server(remaining).map(Command::Server),
         Some("client") => parse_client(remaining).map(Command::Client),
         Some(other) => Err(format!("unknown command {other:?}")),
@@ -191,9 +196,7 @@ fn parse_rate(value: Option<String>) -> Result<u64, String> {
         Some('G') => (&text[..text.len() - 1], 1_000_000_000),
         _ => (text.as_str(), 1),
     };
-    digits
-        .parse::<u64>()
-        .ok()
-        .and_then(|number| number.checked_mul(multiplier))
-        .ok_or_else(|| format!("invalid value {text:?} for --rate"))
+    digits.parse::<u64>().ok().and_then(|number| number.checked_mul(multiplier)).ok_or_else(|| {
+        format!("invalid value {text:?} for --rate: use a whole number with K, M or G, such as 1500K")
+    })
 }
