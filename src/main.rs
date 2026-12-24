@@ -1,0 +1,40 @@
+use std::io::{self, Write};
+use std::process::ExitCode;
+
+use net_speed::cli::{self, Command};
+use net_speed::error::{Error, Result};
+use net_speed::{client, server};
+
+const RUNTIME_FAILURE: u8 = 1;
+const USAGE_FAILURE: u8 = 2;
+
+fn main() -> ExitCode {
+    let command = match cli::parse(std::env::args_os().skip(1)) {
+        Ok(command) => command,
+        Err(message) => {
+            print_error(&format!("{message}\n\n{}", cli::USAGE));
+            return ExitCode::from(USAGE_FAILURE);
+        }
+    };
+    match execute(command) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            print_error(&error.to_string());
+            ExitCode::from(RUNTIME_FAILURE)
+        }
+    }
+}
+
+fn execute(command: Command) -> Result<()> {
+    let mut output = io::stdout();
+    match command {
+        Command::Help => writeln!(output, "{}", cli::USAGE).map_err(Error::Output),
+        Command::Server(options) => server::run(&options, &mut output),
+        Command::Client(options) => client::run(&options, &mut output),
+    }
+}
+
+fn print_error(message: &str) {
+    // Nothing useful can be done when stderr itself is closed.
+    let _ = writeln!(io::stderr(), "error: {message}");
+}

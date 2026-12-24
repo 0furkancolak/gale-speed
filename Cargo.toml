@@ -1,0 +1,9 @@
+[package]
+name = "net-speed"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Measures TCP throughput and UDP loss, reordering and jitter between two machines"
+
+[lints.rust]
+unsafe_code = "forbid"
