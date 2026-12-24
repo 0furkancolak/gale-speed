@@ -5,6 +5,7 @@ pub mod client;
 pub mod connection;
 pub mod error;
 pub mod format;
+pub mod json;
 pub mod platform;
 pub mod progress;
 pub mod protocol;
