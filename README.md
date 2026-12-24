@@ -76,6 +76,9 @@ Kod düzeni: `cli` argümanlar, `settings` sınırlar, `protocol` mesaj biçimle
 - **macOS'ta denenmedi.** Kod Linux'ta çalıştırıldı ve test edildi. `aarch64-apple-darwin` hedefi için yalnızca tür denetimi (`cargo check`) yapıldı. macOS'a özgü `ENOBUFS` davranışı (dolu gönderme kuyruğu) da gerçek makinede görülmedi.
 - Gerçek çalıştırma tek makinede, loopback üzerinde yapıldı. İki ayrı makine, Wi-Fi, NAT ve IPv6 ile denenmedi. Kayıp ve sıra bozulması sayımı, elle hazırlanmış paket dizileriyle test edildi.
 - Kimlik doğrulama ve şifreleme yoktur. `0.0.0.0` dinleyen sunucuya erişebilen herkes test başlatabilir; yalnızca güvendiğiniz ağda açmanız önerilir.
+- TCP'nin ilk saniyelerdeki yavaş başlangıcı ölçüme dahildir. Gecikmesi yüksek hatlarda kısa testler gerçek hızdan düşük sonuç verebilir; daha uzun süre seçebilirsiniz.
+- Takılan veya kötü niyetli bir istemci, sunucunun tek test yerini istediği süre boyunca (en çok 300 saniye) tutabilir. Bu sırada diğer istemciler "busy" yanıtını alır.
+- Sunucunun logunu okuyan taraf takılırsa testler beklemez, sığmayan log satırları atılır.
 - Tek TCP akışı kullanılır. Paralel akış, aynı anda iki yön, pencere boyutu ayarı, yeniden iletim sayısı ve JSON çıktısı yoktur.
 - Ara satırlar istemcide görünür. Gönderme yönünde işletim sistemine teslim edilen veriyi gösterir, bu yüzden özetten biraz farklı olabilir. UDP ara satırlarında yalnızca hız vardır, kayıp özettedir.
 - UDP hızı yalnızca UDP yükünü sayar, IP ve UDP başlıkları dahil değildir. Alma tamponu işletim sisteminin varsayılanıdır; yüksek hedef hızlarda görülen kayıp ağdan değil alıcı makineden kaynaklanabilir.

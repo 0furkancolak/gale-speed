@@ -171,6 +171,30 @@ fn client_gives_up_on_a_silent_server() {
 }
 
 #[test]
+fn unread_log_does_not_stop_the_server() {
+    // Enough refusals to fill the 64 KiB a Linux pipe holds.
+    const REFUSED_CONNECTIONS: usize = 2000;
+    let mut server = RunningServer::start_with_unread_log();
+    for _ in 0..REFUSED_CONNECTIONS {
+        let mut stream = server.connect();
+        stream.write_all(&[0; protocol::REQUEST_LENGTH]).unwrap();
+        assert_eq!(read_response(&stream), Response::Rejected(Rejection::InvalidRequest));
+    }
+    server.assert_serves_a_test();
+}
+
+/// Here the system answers each datagram with "port unreachable".
+#[test]
+fn client_explains_rejected_udp() {
+    let address = fake_server(|mut stream| {
+        let response = protocol::encode_response(Response::Accepted { token: 1 });
+        stream.write_all(&response).unwrap();
+        thread::sleep(Duration::from_secs(20));
+    });
+    assert_client_fails(address, &["--udp"], "firewall");
+}
+
+#[test]
 fn client_explains_unreachable_udp() {
     let address = fake_server(|mut stream| {
         let response = protocol::encode_response(Response::Accepted { token: 1 });

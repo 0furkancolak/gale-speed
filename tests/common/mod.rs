@@ -20,10 +20,19 @@ pub struct RunningServer {
 
 impl RunningServer {
     pub fn start() -> Self {
+        Self::start_with_log(Stdio::null())
+    }
+
+    /// The log goes to a pipe that stays open and is never read.
+    pub fn start_with_unread_log() -> Self {
+        Self::start_with_log(Stdio::piped())
+    }
+
+    fn start_with_log(log: Stdio) -> Self {
         let mut process = Command::new(PROGRAM)
             .args(["server", "--port", "0"])
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(log)
             .spawn()
             .unwrap();
         let mut line = String::new();

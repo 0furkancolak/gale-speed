@@ -66,6 +66,13 @@ fn bind(mut address: SocketAddr) -> io::Result<UdpSocket> {
     Ok(socket)
 }
 
+fn is_unreachable(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::ConnectionRefused | io::ErrorKind::HostUnreachable | io::ErrorKind::NetworkUnreachable
+    )
+}
+
 /// Limits how often a busy loop asks the kernel about the control connection.
 struct PeriodicCheck {
     next: Instant,
@@ -92,7 +99,7 @@ impl UdpChannel<'_> {
         let hello = datagram::hello(self.token);
         let deadline = Instant::now() + HELLO_LIMIT;
         while Instant::now() < deadline {
-            self.socket.send(&hello)?;
+            self.send_hello(&hello)?;
             let attempt_deadline = Instant::now() + POLL_INTERVAL;
             match read_message(self.control, attempt_deadline, "waiting for UDP") {
                 Ok(UDP_READY) => return Ok(()),
@@ -102,6 +109,16 @@ impl UdpChannel<'_> {
             }
         }
         Err(Error::Timeout("reaching the server over UDP (is a firewall blocking the port?)"))
+    }
+
+    /// A rejecting firewall makes the system report the previous hello as refused. That is
+    /// treated like a lost one, so the user gets the same explanation in both cases.
+    fn send_hello(&self, hello: &[u8]) -> Result<()> {
+        match self.socket.send(hello) {
+            Ok(_) => Ok(()),
+            Err(error) if is_retryable(&error) || is_unreachable(&error) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// Server side: accepts the first hello that has the right token and comes from the

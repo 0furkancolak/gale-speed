@@ -1,6 +1,5 @@
 //! Accepts clients and runs one test at a time.
 
-use std::fmt;
 use std::io::{self, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
@@ -17,8 +16,10 @@ use crate::random::session_token;
 use crate::settings::{Direction, TestSettings, Transport, UdpSettings};
 use crate::tcp;
 use crate::udp::{self, UdpChannel};
+use log::Log;
 use slot::Slots;
 
+mod log;
 mod slot;
 
 const MAX_CONNECTIONS: usize = 32;
@@ -32,45 +33,47 @@ pub fn run(options: &ServerOptions, output: &mut dyn Write) -> Result<()> {
     let listener = TcpListener::bind((options.bind, options.port)).map_err(Error::Listen)?;
     let address = listener.local_addr().map_err(Error::Listen)?;
     writeln!(output, "Listening on {address}").map_err(Error::Output)?;
-    accept_forever(&listener)
+    let shared = Shared {
+        connection_slots: Arc::new(Slots::new(MAX_CONNECTIONS)),
+        test_slots: Arc::new(Slots::new(CONCURRENT_TESTS)),
+        log: Log::start(io::stderr()).map_err(Error::Listen)?,
+    };
+    accept_forever(&listener, &shared)
 }
 
-fn accept_forever(listener: &TcpListener) -> ! {
-    let connection_slots = Arc::new(Slots::new(MAX_CONNECTIONS));
-    let test_slots = Arc::new(Slots::new(CONCURRENT_TESTS));
+/// What all sessions share.
+#[derive(Clone)]
+struct Shared {
+    connection_slots: Arc<Slots>,
+    test_slots: Arc<Slots>,
+    log: Log,
+}
+
+fn accept_forever(listener: &TcpListener, shared: &Shared) -> ! {
     loop {
         match listener.accept() {
-            Ok((stream, peer)) => {
-                spawn_session(stream, peer, &connection_slots, &test_slots);
-            }
+            Ok((stream, peer)) => spawn_session(stream, peer, shared),
             Err(error) => {
-                log(format_args!("cannot accept a connection: {error}"));
+                shared.log.write(format!("cannot accept a connection: {error}"));
                 thread::sleep(ACCEPT_RETRY_PAUSE);
             }
         }
     }
 }
 
-fn spawn_session(
-    stream: TcpStream,
-    peer: SocketAddr,
-    connection_slots: &Arc<Slots>,
-    test_slots: &Arc<Slots>,
-) {
-    let Some(connection_slot) = Slots::acquire(connection_slots, Duration::ZERO) else {
-        log(format_args!("{peer}: dropped, too many connections"));
+fn spawn_session(stream: TcpStream, peer: SocketAddr, shared: &Shared) {
+    let Some(connection_slot) = Slots::acquire(&shared.connection_slots, Duration::ZERO) else {
+        shared.log.write(format!("{peer}: dropped, too many connections"));
         return;
     };
-    let test_slots = Arc::clone(test_slots);
+    let session_shared = shared.clone();
     let session = move || {
         let _connection_slot = connection_slot;
-        match serve(&stream, &test_slots) {
-            Ok(summary) => log(format_args!("{peer}: {summary}")),
-            Err(error) => log(format_args!("{peer}: {error}")),
-        }
+        let outcome = serve(&stream, &session_shared.test_slots).unwrap_or_else(|error| error.to_string());
+        session_shared.log.write(format!("{peer}: {outcome}"));
     };
     if let Err(error) = thread::Builder::new().spawn(session) {
-        log(format_args!("{peer}: cannot start a thread: {error}"));
+        shared.log.write(format!("{peer}: cannot start a thread: {error}"));
     }
 }
 
@@ -134,11 +137,4 @@ fn serve_udp(stream: &TcpStream, settings: &TestSettings, udp: UdpSettings) -> R
         Direction::Download => channel.send(&mut progress),
     }?;
     Ok(format!("UDP {} {} of {} packets lost", settings.direction, report.lost, report.sent()))
-}
-
-fn log(message: fmt::Arguments) {
-    // One write per line keeps lines of parallel sessions whole. The server goes on working
-    // when nobody reads its log.
-    let line = format!("{message}\n");
-    let _ = io::stderr().write_all(line.as_bytes());
 }
