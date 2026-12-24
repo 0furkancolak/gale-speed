@@ -24,12 +24,17 @@ fn server_accepts_an_address_and_a_port() {
 }
 
 #[test]
-fn client_defaults_to_tcp_in_both_directions() {
+fn client_defaults_to_tcp_in_one_direction_after_the_other() {
     let options = parse_client_line("client example");
     assert_eq!(options.host, "example");
     assert_eq!(options.transport, Transport::Tcp);
     assert_eq!(options.duration_secs, DEFAULT_DURATION_SECS);
-    assert_eq!(options.direction.directions(), [Direction::Upload, Direction::Download]);
+    assert_eq!((options.omit_secs, options.parallel), (0, 1));
+    assert_eq!(options.output, OutputFormat::Text);
+    assert_eq!(
+        options.direction.tests(),
+        [Traffic::OneWay(Direction::Upload), Traffic::OneWay(Direction::Download)]
+    );
 }
 
 #[test]
@@ -40,6 +45,14 @@ fn client_reads_udp_options() {
     assert_eq!(options.transport, expected);
     assert_eq!(options.duration_secs, 3);
     assert_eq!(options.direction, DirectionChoice::Download);
+}
+
+#[test]
+fn client_reads_load_and_output_options() {
+    let options = parse_client_line("client host --parallel 4 --omit 2 --json --direction both");
+    assert_eq!((options.parallel, options.omit_secs), (4, 2));
+    assert_eq!(options.output, OutputFormat::Json);
+    assert_eq!(options.direction.tests(), [Traffic::BothWays]);
 }
 
 #[test]
@@ -65,6 +78,12 @@ fn broken_command_lines_are_refused() {
         "client host --duration -5",
         "client host --direction sideways",
         "client host --rate 1M",
+        "client host --parallel 0",
+        "client host --parallel 17",
+        "client host --parallel 2 --udp",
+        "client host --omit 61",
+        "client host --omit -1",
+        "client host --json yes",
         "client host --payload 100",
         "client host --udp --rate 1",
         "client host --udp --rate K",

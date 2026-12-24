@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::net::{IpAddr, Ipv4Addr};
 
-use crate::settings::{Direction, TestSettings, Transport, UdpSettings};
+use crate::settings::{Direction, TestSettings, Traffic, Transport, UdpSettings};
 
 #[cfg(test)]
 mod tests;
@@ -12,8 +12,9 @@ pub const USAGE: &str = "\
 Usage:
   gale-speed --version
   gale-speed server [--bind ADDRESS] [--port PORT]
-  gale-speed client HOST [--port PORT] [--direction upload|download|both]
-                   [--duration SECONDS] [--udp [--rate RATE] [--payload BYTES]]
+  gale-speed client HOST [--port PORT] [--direction each|upload|download|both]
+                   [--duration SECONDS] [--omit SECONDS] [--parallel STREAMS]
+                   [--udp [--rate RATE] [--payload BYTES]] [--json]
 
 Server options:
   --bind ADDRESS       address to listen on (default 127.0.0.1, all: 0.0.0.0)
@@ -21,11 +22,16 @@ Server options:
 
 Client options:
   --port PORT          port of the server (default 5210)
-  --direction WAY      upload, download or both, one after the other (default both)
-  --duration SECONDS   length of each test, 1 to 300 (default 10)
+  --direction WAY      each: upload, then download (default)
+                       upload, download: only this one
+                       both: upload and download at the same time
+  --duration SECONDS   measured time of each test, 1 to 300 (default 10)
+  --omit SECONDS       extra time before it that is not counted, 0 to 60 (default 0)
+  --parallel STREAMS   TCP streams per direction, 1 to 16 (default 1)
   --udp                measure UDP loss, reordering and jitter instead of TCP speed
   --rate RATE          UDP target in bits per second, such as 500K, 20M, 1G (default 10M)
-  --payload BYTES      UDP payload size, 64 to 8972 (default 1200)";
+  --payload BYTES      UDP payload size, 64 to 8972 (default 1200)
+  --json               print one JSON document at the end instead of text";
 
 pub const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"));
 
@@ -55,22 +61,49 @@ pub struct ClientOptions {
     pub port: u16,
     pub direction: DirectionChoice,
     pub duration_secs: u16,
+    pub omit_secs: u8,
+    pub parallel: u8,
     pub transport: Transport,
+    pub output: OutputFormat,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputFormat {
+    Text,
+    Json,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DirectionChoice {
+    /// One test per direction.
+    Each,
     Upload,
     Download,
     Both,
 }
 
+impl ClientOptions {
+    pub fn settings(&self, traffic: Traffic) -> TestSettings {
+        TestSettings {
+            transport: self.transport,
+            traffic,
+            duration_secs: self.duration_secs,
+            omit_secs: self.omit_secs,
+            parallel: self.parallel,
+        }
+    }
+}
+
 impl DirectionChoice {
-    pub fn directions(self) -> &'static [Direction] {
+    /// The tests to run one after the other.
+    pub fn tests(self) -> &'static [Traffic] {
+        const UPLOAD: Traffic = Traffic::OneWay(Direction::Upload);
+        const DOWNLOAD: Traffic = Traffic::OneWay(Direction::Download);
         match self {
-            Self::Upload => &[Direction::Upload],
-            Self::Download => &[Direction::Download],
-            Self::Both => &[Direction::Upload, Direction::Download],
+            Self::Each => &[UPLOAD, DOWNLOAD],
+            Self::Upload => &[UPLOAD],
+            Self::Download => &[DOWNLOAD],
+            Self::Both => &[Traffic::BothWays],
         }
     }
 }
@@ -108,8 +141,11 @@ fn parse_server(mut arguments: impl Iterator<Item = String>) -> Result<ServerOpt
 fn parse_client(mut arguments: impl Iterator<Item = String>) -> Result<ClientOptions, String> {
     let mut host = None;
     let mut port = DEFAULT_PORT;
-    let mut direction = DirectionChoice::Both;
+    let mut direction = DirectionChoice::Each;
     let mut duration_secs = DEFAULT_DURATION_SECS;
+    let mut omit_secs = 0;
+    let mut parallel = 1;
+    let mut output = OutputFormat::Text;
     let mut uses_udp = false;
     let mut rate_bps = None;
     let mut payload_bytes = None;
@@ -118,6 +154,9 @@ fn parse_client(mut arguments: impl Iterator<Item = String>) -> Result<ClientOpt
             "--port" => port = parse_value(&argument, arguments.next())?,
             "--direction" => direction = parse_direction(arguments.next())?,
             "--duration" => duration_secs = parse_value(&argument, arguments.next())?,
+            "--omit" => omit_secs = parse_value(&argument, arguments.next())?,
+            "--parallel" => parallel = parse_value(&argument, arguments.next())?,
+            "--json" => output = OutputFormat::Json,
             "--udp" => uses_udp = true,
             "--rate" => rate_bps = Some(parse_rate(arguments.next())?),
             "--payload" => payload_bytes = Some(parse_value(&argument, arguments.next())?),
@@ -136,6 +175,9 @@ fn parse_client(mut arguments: impl Iterator<Item = String>) -> Result<ClientOpt
         port,
         direction,
         duration_secs,
+        omit_secs,
+        parallel,
+        output,
         transport: choose_transport(uses_udp, rate_bps, payload_bytes)?,
     };
     validate_limits(&options)?;
@@ -160,12 +202,7 @@ fn choose_transport(
 }
 
 fn validate_limits(options: &ClientOptions) -> Result<(), String> {
-    let settings = TestSettings {
-        transport: options.transport,
-        direction: Direction::Upload,
-        duration_secs: options.duration_secs,
-    };
-    settings.validate().map_err(str::to_owned)
+    options.settings(Traffic::BothWays).validate().map_err(str::to_owned)
 }
 
 fn required(name: &str, value: Option<String>) -> Result<String, String> {
@@ -180,6 +217,7 @@ fn parse_value<T: std::str::FromStr>(name: &str, value: Option<String>) -> Resul
 fn parse_direction(value: Option<String>) -> Result<DirectionChoice, String> {
     let text = required("--direction", value)?;
     match text.as_str() {
+        "each" => Ok(DirectionChoice::Each),
         "upload" => Ok(DirectionChoice::Upload),
         "download" => Ok(DirectionChoice::Download),
         "both" => Ok(DirectionChoice::Both),

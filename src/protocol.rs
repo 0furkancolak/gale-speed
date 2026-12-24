@@ -1,42 +1,60 @@
-//! Fixed-size messages exchanged over the TCP control connection.
+//! Fixed-size messages exchanged between client and server.
+//!
+//! Every connection starts with an [`Opening`], which either asks for a test or adds a TCP
+//! data stream to a running one. The connection that asked for the test then carries
+//! [`Message`]s until the end.
 //!
 //! Every field is big-endian. Fixed sizes mean a peer can never make the other side
 //! allocate or wait for an amount of data it chooses.
 
 use std::fmt;
-use std::time::Duration;
 
 use crate::error::{Error, Result};
-use crate::settings::{Direction, TestSettings, Transport, UdpSettings};
+use crate::settings::{Direction, TestSettings, Traffic, Transport, UdpSettings};
 
+pub use message::{AbortReason, MESSAGE_LENGTH, Message, UdpReport};
+
+mod message;
 #[cfg(test)]
 mod tests;
 
 const MAGIC: [u8; 4] = *b"GALE";
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 
-pub const REQUEST_LENGTH: usize = 19;
+/// Version 1 used the same length, so programs of both versions read a whole opening from
+/// each other and can answer that the versions differ.
+pub const OPENING_LENGTH: usize = 19;
 pub const RESPONSE_LENGTH: usize = 14;
-pub const TCP_REPORT_LENGTH: usize = 16;
-pub const UDP_REPORT_LENGTH: usize = 48;
-pub const PACKET_COUNT_LENGTH: usize = 8;
 
-/// Sent by the server once a UDP datagram of the client has reached it.
-pub const UDP_READY: [u8; 1] = [1];
-/// Sent by the server instead when it gives up waiting. Without it the client could not tell
-/// blocked UDP from a server that went away.
-pub const UDP_NOT_RECEIVED: [u8; 1] = [2];
+/// The rate has 48 bits to stay within `OPENING_LENGTH`.
+const RATE_LENGTH: usize = 6;
 
 mod code {
-    pub const TCP: u8 = 1;
-    pub const UDP: u8 = 2;
+    pub const TCP_TEST: u8 = 1;
+    pub const UDP_TEST: u8 = 2;
+    pub const JOIN: u8 = 3;
     pub const UPLOAD: u8 = 1;
     pub const DOWNLOAD: u8 = 2;
+    pub const BOTH_WAYS: u8 = 3;
     pub const ACCEPTED: u8 = 0;
     pub const BUSY: u8 = 1;
     pub const INVALID_REQUEST: u8 = 2;
     pub const UNSUPPORTED_VERSION: u8 = 3;
     pub const UDP_UNAVAILABLE: u8 = 4;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opening {
+    Test(TestSettings),
+    /// Adds the TCP stream to the test that was accepted with this token.
+    Join(Join),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Join {
+    pub token: u64,
+    pub direction: Direction,
+    pub index: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,50 +67,48 @@ pub enum Rejection {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Response {
-    /// Carries the token that every UDP datagram of this test must repeat.
+    /// Carries the token that joining streams and UDP datagrams of this test must repeat.
     Accepted {
         token: u64,
     },
     Rejected(Rejection),
 }
 
-/// What the receiving side measured in a TCP test.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TcpReport {
-    pub bytes: u64,
-    pub elapsed: Duration,
-}
-
-/// What the receiving side measured in a UDP test.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct UdpReport {
-    pub received: u64,
-    pub received_bytes: u64,
-    pub lost: u64,
-    pub reordered: u64,
-    pub duplicates: u64,
-    pub jitter: Duration,
-}
-
 pub fn encode_request(settings: &TestSettings) -> Vec<u8> {
-    let (transport, udp) = match settings.transport {
-        Transport::Tcp => (code::TCP, UdpSettings { rate_bps: 0, payload_bytes: 0 }),
-        Transport::Udp(udp) => (code::UDP, udp),
+    let no_udp = UdpSettings { rate_bps: 0, payload_bytes: 0 };
+    let (purpose, udp) = match settings.transport {
+        Transport::Tcp => (code::TCP_TEST, no_udp),
+        Transport::Udp(udp) => (code::UDP_TEST, udp),
     };
-    let direction = match settings.direction {
-        Direction::Upload => code::UPLOAD,
-        Direction::Download => code::DOWNLOAD,
+    let traffic = match settings.traffic {
+        Traffic::OneWay(direction) => encode_direction(direction),
+        Traffic::BothWays => code::BOTH_WAYS,
     };
-    let mut message = Vec::with_capacity(REQUEST_LENGTH);
-    message.extend(MAGIC);
-    message.extend([VERSION, transport, direction]);
+    let mut message = start_opening(purpose);
+    message.push(traffic);
     message.extend(settings.duration_secs.to_be_bytes());
-    message.extend(udp.rate_bps.to_be_bytes());
+    message.extend([settings.omit_secs, settings.parallel]);
+    message.extend(&udp.rate_bps.to_be_bytes()[size_of::<u64>() - RATE_LENGTH..]);
     message.extend(udp.payload_bytes.to_be_bytes());
     message
 }
 
-pub fn decode_request(message: &[u8]) -> std::result::Result<TestSettings, Rejection> {
+pub fn encode_join(join: &Join) -> Vec<u8> {
+    let mut message = start_opening(code::JOIN);
+    message.extend(join.token.to_be_bytes());
+    message.extend([encode_direction(join.direction), join.index]);
+    message.resize(OPENING_LENGTH, 0);
+    message
+}
+
+fn start_opening(purpose: u8) -> Vec<u8> {
+    let mut message = Vec::with_capacity(OPENING_LENGTH);
+    message.extend(MAGIC);
+    message.extend([VERSION, purpose]);
+    message
+}
+
+pub fn decode_opening(message: &[u8]) -> std::result::Result<Opening, Rejection> {
     let mut fields = Fields(message);
     if fields.array() != Ok(MAGIC) {
         return Err(Rejection::InvalidRequest);
@@ -100,26 +116,56 @@ pub fn decode_request(message: &[u8]) -> std::result::Result<TestSettings, Rejec
     if fields.u8() != Ok(VERSION) {
         return Err(Rejection::UnsupportedVersion);
     }
-    let settings = decode_settings(&mut fields).map_err(|_| Rejection::InvalidRequest)?;
-    settings.validate().map_err(|_| Rejection::InvalidRequest)?;
-    Ok(settings)
+    let opening = decode_purpose(&mut fields).map_err(|_| Rejection::InvalidRequest)?;
+    if let Opening::Test(settings) = opening {
+        settings.validate().map_err(|_| Rejection::InvalidRequest)?;
+    }
+    Ok(opening)
 }
 
-fn decode_settings(fields: &mut Fields) -> std::result::Result<TestSettings, Malformed> {
-    let transport = fields.u8()?;
-    let direction = match fields.u8()? {
-        code::UPLOAD => Direction::Upload,
-        code::DOWNLOAD => Direction::Download,
-        _ => return Err(Malformed),
+fn decode_purpose(fields: &mut Fields) -> std::result::Result<Opening, Malformed> {
+    match fields.u8()? {
+        code::JOIN => {
+            let token = fields.u64()?;
+            let direction = decode_direction(fields.u8()?)?;
+            Ok(Opening::Join(Join { token, direction, index: fields.u8()? }))
+        }
+        code::TCP_TEST => decode_settings(fields, |_| Transport::Tcp),
+        code::UDP_TEST => decode_settings(fields, Transport::Udp),
+        _ => Err(Malformed),
+    }
+}
+
+fn decode_settings(
+    fields: &mut Fields,
+    choose_transport: impl FnOnce(UdpSettings) -> Transport,
+) -> std::result::Result<Opening, Malformed> {
+    let traffic = match fields.u8()? {
+        code::BOTH_WAYS => Traffic::BothWays,
+        one_way => Traffic::OneWay(decode_direction(one_way)?),
     };
     let duration_secs = fields.u16()?;
-    let udp = UdpSettings { rate_bps: fields.u64()?, payload_bytes: fields.u16()? };
-    let transport = match transport {
-        code::TCP => Transport::Tcp,
-        code::UDP => Transport::Udp(udp),
-        _ => return Err(Malformed),
-    };
-    Ok(TestSettings { transport, direction, duration_secs })
+    let omit_secs = fields.u8()?;
+    let parallel = fields.u8()?;
+    let rate: [u8; RATE_LENGTH] = fields.array()?;
+    let rate_bps = rate.iter().fold(0, |value, byte| value << 8 | u64::from(*byte));
+    let transport = choose_transport(UdpSettings { rate_bps, payload_bytes: fields.u16()? });
+    Ok(Opening::Test(TestSettings { transport, traffic, duration_secs, omit_secs, parallel }))
+}
+
+fn encode_direction(direction: Direction) -> u8 {
+    match direction {
+        Direction::Upload => code::UPLOAD,
+        Direction::Download => code::DOWNLOAD,
+    }
+}
+
+fn decode_direction(byte: u8) -> std::result::Result<Direction, Malformed> {
+    match byte {
+        code::UPLOAD => Ok(Direction::Upload),
+        code::DOWNLOAD => Ok(Direction::Download),
+        _ => Err(Malformed),
+    }
 }
 
 pub fn encode_response(response: Response) -> Vec<u8> {
@@ -168,67 +214,12 @@ impl fmt::Display for Rejection {
         f.write_str(match self {
             Self::Busy => "it is busy with another test",
             Self::InvalidRequest => "the request is invalid",
-            Self::UnsupportedVersion => "client and server versions differ",
+            Self::UnsupportedVersion => {
+                "client and server versions differ, use the same version on both sides"
+            }
             Self::UdpUnavailable => "its UDP port is unavailable",
         })
     }
-}
-
-impl TcpReport {
-    pub fn encode(&self) -> Vec<u8> {
-        encode_numbers(&[self.bytes, micros(self.elapsed)])
-    }
-
-    pub fn decode(message: &[u8; TCP_REPORT_LENGTH]) -> Result<Self> {
-        let mut fields = Fields(message);
-        let report = Self { bytes: fields.u64()?, elapsed: Duration::from_micros(fields.u64()?) };
-        if report.elapsed.is_zero() {
-            return Err(Error::InvalidMessage("report covers no time"));
-        }
-        Ok(report)
-    }
-}
-
-impl UdpReport {
-    pub fn sent(&self) -> u64 {
-        self.received + self.lost
-    }
-
-    pub fn encode(&self) -> Vec<u8> {
-        encode_numbers(&[
-            self.received,
-            self.received_bytes,
-            self.lost,
-            self.reordered,
-            self.duplicates,
-            micros(self.jitter),
-        ])
-    }
-
-    /// `sent` is what this side really sent; a report that does not add up is refused.
-    pub fn decode(message: &[u8; UDP_REPORT_LENGTH], sent: u64) -> Result<Self> {
-        let mut fields = Fields(message);
-        let report = Self {
-            received: fields.u64()?,
-            received_bytes: fields.u64()?,
-            lost: fields.u64()?,
-            reordered: fields.u64()?,
-            duplicates: fields.u64()?,
-            jitter: Duration::from_micros(fields.u64()?),
-        };
-        if report.received.checked_add(report.lost) != Some(sent) {
-            return Err(Error::InvalidMessage("report does not match packets sent"));
-        }
-        Ok(report)
-    }
-}
-
-fn micros(duration: Duration) -> u64 {
-    u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
-}
-
-fn encode_numbers(numbers: &[u64]) -> Vec<u8> {
-    numbers.iter().flat_map(|number| number.to_be_bytes()).collect()
 }
 
 /// The message is too short or holds an unknown code.

@@ -2,12 +2,14 @@
 #![allow(dead_code)] // Each test file uses a different part of this module.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use gale_speed::protocol::{self, RESPONSE_LENGTH, Response};
-use gale_speed::settings::{Direction, TestSettings, Transport, UdpSettings};
+use gale_speed::connection::Control;
+use gale_speed::protocol::{self, Join, Message, RESPONSE_LENGTH, Response};
+use gale_speed::settings::{Direction, TestSettings, Traffic, Transport, UdpSettings};
+use gale_speed::udp::datagram::hello;
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_gale-speed");
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -20,17 +22,21 @@ pub struct RunningServer {
 
 impl RunningServer {
     pub fn start() -> Self {
-        Self::start_with_log(Stdio::null())
+        Self::start_with("127.0.0.1", Stdio::null())
     }
 
     /// The log goes to a pipe that stays open and is never read.
     pub fn start_with_unread_log() -> Self {
-        Self::start_with_log(Stdio::piped())
+        Self::start_with("127.0.0.1", Stdio::piped())
     }
 
-    fn start_with_log(log: Stdio) -> Self {
+    pub fn start_on(address: &str) -> Self {
+        Self::start_with(address, Stdio::null())
+    }
+
+    fn start_with(address: &str, log: Stdio) -> Self {
         let mut process = Command::new(PROGRAM)
-            .args(["server", "--port", "0"])
+            .args(["server", "--bind", address, "--port", "0"])
             .stdout(Stdio::piped())
             .stderr(log)
             .spawn()
@@ -63,6 +69,53 @@ impl RunningServer {
         assert!(self.is_running());
         let output = run_client(self.address, &["--duration", "1", "--direction", "upload"]);
         assert_success(&output);
+    }
+}
+
+/// A test started by hand up to the point where data may flow.
+pub struct RawTest {
+    pub control: Control,
+    pub token: u64,
+}
+
+impl RawTest {
+    pub fn request(server: &RunningServer, settings: &TestSettings) -> Self {
+        let stream = server.connect();
+        let token = accepted_token(request(&stream, settings));
+        let control = Control::new(stream).unwrap();
+        control.send(&Message::Prepare).unwrap();
+        Self { control, token }
+    }
+
+    pub fn join_upload(&mut self, server: &RunningServer) -> TcpStream {
+        let mut data = server.connect();
+        let join = Join { token: self.token, direction: Direction::Upload, index: 0 };
+        data.write_all(&protocol::encode_join(&join)).unwrap();
+        assert_eq!(self.next_message(), Message::Start);
+        data
+    }
+
+    pub fn open_udp(&mut self, server: &RunningServer) -> UdpSocket {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.connect(server.address).unwrap();
+        socket.send(&hello(self.token)).unwrap();
+        assert_eq!(self.next_message(), Message::Start);
+        socket
+    }
+
+    pub fn next_message(&mut self) -> Message {
+        self.next_outcome().unwrap()
+    }
+
+    /// The next message, or the error that ended the test.
+    pub fn next_outcome(&mut self) -> gale_speed::error::Result<Message> {
+        let deadline = Instant::now() + PATIENCE;
+        while Instant::now() < deadline {
+            if let Some(message) = self.control.poll()? {
+                return Ok(message);
+            }
+        }
+        panic!("the server sent nothing");
     }
 }
 
@@ -110,12 +163,18 @@ pub fn stderr(output: &Output) -> String {
 }
 
 pub fn tcp_upload(duration_secs: u16) -> TestSettings {
-    TestSettings { transport: Transport::Tcp, direction: Direction::Upload, duration_secs }
+    TestSettings {
+        transport: Transport::Tcp,
+        traffic: Traffic::OneWay(Direction::Upload),
+        duration_secs,
+        omit_secs: 0,
+        parallel: 1,
+    }
 }
 
 pub fn udp_upload(payload_bytes: u16, duration_secs: u16) -> TestSettings {
     let udp = UdpSettings { rate_bps: 1_000_000, payload_bytes };
-    TestSettings { transport: Transport::Udp(udp), direction: Direction::Upload, duration_secs }
+    TestSettings { transport: Transport::Udp(udp), ..tcp_upload(duration_secs) }
 }
 
 pub fn request(mut stream: &TcpStream, settings: &TestSettings) -> Response {

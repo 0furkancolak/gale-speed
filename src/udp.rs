@@ -1,20 +1,18 @@
-//! One paced UDP stream measured by the side that receives it.
+//! Sends and receives paced UDP streams. The receiving side is the one that measures.
 //!
-//! The TCP control connection stays open next to it. It carries the "ready" signal, the
-//! number of packets sent, the report, and tells each side when the other has gone.
+//! One socket serves both directions. The TCP control connection stays open next to it and
+//! carries the number of packets sent and the reports.
 
 use std::io;
 use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::connection::{
-    POLL_INTERVAL, PeerState, is_retryable, peer_state, read_message, send_message, sleep_towards,
-};
+use crate::connection::{Control, POLL_INTERVAL, is_retryable, sleep_towards};
 use crate::error::{Error, Result};
+use crate::flow::Flow;
 use crate::platform::is_send_queue_full;
-use crate::progress::Progress;
-use crate::protocol::{PACKET_COUNT_LENGTH, UDP_NOT_RECEIVED, UDP_READY, UdpReport};
+use crate::protocol::UdpReport;
 use crate::settings::{PAYLOAD_LIMITS_BYTES, UdpSettings};
 use arrivals::Arrivals;
 use datagram::{Datagram, DatagramWriter};
@@ -26,24 +24,21 @@ mod pacing;
 
 /// One byte longer than any valid datagram, so an oversized one is noticed.
 const RECEIVE_BUFFER_LENGTH: usize = *PAYLOAD_LIMITS_BYTES.end() as usize + 1;
-const SERVER_HELLO_LIMIT: Duration = Duration::from_secs(5);
-/// Longer than the server's limit, so that normally the server decides and both sides
-/// report the same reason.
-const CLIENT_HELLO_LIMIT: Duration = Duration::from_secs(10);
-const UDP_BLOCKED: Error = Error::Timeout("reaching the server over UDP (is a firewall blocking the port?)");
+const HELLO_LIMIT: Duration = Duration::from_secs(5);
 /// Silence after the last packet that is taken as "nothing more is on its way".
 const LINGER: Duration = Duration::from_millis(500);
-/// How long the end of a test may lag behind the agreed duration.
-const FINISH_LIMIT: Duration = Duration::from_secs(5);
-const REPORT_LIMIT: Duration = Duration::from_secs(10);
 const FULL_QUEUE_PAUSE: Duration = Duration::from_micros(500);
 
-pub struct UdpChannel<'a> {
-    pub control: &'a TcpStream,
+pub struct UdpChannel {
     pub socket: UdpSocket,
     pub token: u64,
     pub settings: UdpSettings,
-    pub duration: Duration,
+}
+
+#[derive(Clone, Copy)]
+enum Phase {
+    Warmup,
+    Measured,
 }
 
 /// Uses the address and port number of the control connection, so one firewall rule per
@@ -77,49 +72,14 @@ fn is_unreachable(error: &io::Error) -> bool {
     )
 }
 
-/// Limits how often a busy loop asks the kernel about the control connection.
-struct PeriodicCheck {
-    next: Instant,
-}
-
-impl PeriodicCheck {
-    fn starting_at(start: Instant) -> Self {
-        Self { next: start }
-    }
-
-    fn is_due(&mut self, now: Instant) -> bool {
-        let is_due = now >= self.next;
-        if is_due {
-            self.next = now + POLL_INTERVAL;
-        }
-        is_due
-    }
-}
-
-impl UdpChannel<'_> {
-    /// Client side: repeats a hello until the server confirms it over TCP. This also opens
-    /// the way back through a NAT for download tests.
-    pub fn announce(&self) -> Result<()> {
-        let hello = datagram::hello(self.token);
-        let deadline = Instant::now() + CLIENT_HELLO_LIMIT;
-        while Instant::now() < deadline {
-            self.send_hello(&hello)?;
-            let attempt_deadline = Instant::now() + POLL_INTERVAL;
-            match read_message(self.control, attempt_deadline, "waiting for UDP") {
-                Ok(UDP_READY) => return Ok(()),
-                Ok(UDP_NOT_RECEIVED) => return Err(UDP_BLOCKED),
-                Ok(_) => return Err(Error::InvalidMessage("unexpected UDP ready signal")),
-                Err(Error::Timeout(_)) => {}
-                Err(error) => return Err(error),
-            }
-        }
-        Err(UDP_BLOCKED)
-    }
-
+impl UdpChannel {
+    /// Client side: shows the server where the client is, and opens the way back through a
+    /// NAT for downloads.
+    ///
     /// A rejecting firewall makes the system report the previous hello as refused. That is
     /// treated like a lost one, so the user gets the same explanation in both cases.
-    fn send_hello(&self, hello: &[u8]) -> Result<()> {
-        match self.socket.send(hello) {
+    pub fn send_hello(&self) -> Result<()> {
+        match self.socket.send(&datagram::hello(self.token)) {
             Ok(_) => Ok(()),
             Err(error) if is_retryable(&error) || is_unreachable(&error) => Ok(()),
             Err(error) => Err(error.into()),
@@ -128,69 +88,50 @@ impl UdpChannel<'_> {
 
     /// Server side: accepts the first hello that has the right token and comes from the
     /// control connection's host, so the server cannot be aimed at someone else.
-    pub fn await_client(&self) -> Result<()> {
-        let client_ip = self.control.peer_addr()?.ip().to_canonical();
-        let deadline = Instant::now() + SERVER_HELLO_LIMIT;
+    pub fn await_hello(&self, control: &mut Control) -> Result<()> {
+        let client_ip = control.stream().peer_addr()?.ip().to_canonical();
+        let deadline = Instant::now() + HELLO_LIMIT;
         let mut buffer = [0; RECEIVE_BUFFER_LENGTH];
         while Instant::now() < deadline {
             match self.socket.recv_from(&mut buffer) {
                 Ok((length, source)) => {
                     let is_hello = datagram::decode(&buffer[..length], self.token) == Some(Datagram::Hello);
                     if is_hello && source.ip().to_canonical() == client_ip {
-                        self.socket.connect(source)?;
-                        return send_message(self.control, &UDP_READY);
+                        return Ok(self.socket.connect(source)?);
                     }
                 }
-                Err(error) if is_retryable(&error) => self.ensure_peer_is_present()?,
+                Err(error) if is_retryable(&error) => control.expect_silence()?,
                 Err(error) => return Err(error.into()),
             }
         }
-        send_message(self.control, &UDP_NOT_RECEIVED)?;
-        Err(Error::Timeout("waiting for the client's first datagram (is a firewall blocking UDP?)"))
+        Err(Error::NoHello)
     }
 
-    pub fn send(&self, progress: &mut Progress) -> Result<UdpReport> {
-        let sent = self.send_paced(progress)?;
-        send_message(self.control, &sent.to_be_bytes())?;
-        let deadline = Instant::now() + REPORT_LIMIT;
-        let message = read_message(self.control, deadline, "waiting for the report")?;
-        UdpReport::decode(&message, sent)
+    /// Returns the number of packets sent in the measured time.
+    pub fn send(&self, flow: &Flow) -> Result<u64> {
+        let start = flow.start();
+        let measured_from = start + flow.omit;
+        self.send_phase(flow, Phase::Warmup, start, measured_from)?;
+        self.send_phase(flow, Phase::Measured, measured_from, start + flow.total)
     }
 
-    pub fn receive(&self, progress: &mut Progress) -> Result<UdpReport> {
-        let arrivals = self.collect_arrivals(progress)?;
-        let deadline = Instant::now() + POLL_INTERVAL;
-        let count: [u8; PACKET_COUNT_LENGTH] =
-            read_message(self.control, deadline, "waiting for the packet count")?;
-        let report = arrivals
-            .report(u64::from_be_bytes(count), self.settings.payload_bytes)
-            .ok_or(Error::InvalidMessage("fewer packets sent than received"))?;
-        send_message(self.control, &report.encode())?;
-        Ok(report)
-    }
-
-    fn send_paced(&self, progress: &mut Progress) -> Result<u64> {
-        let pacing = Pacing::new(&self.settings, self.duration);
+    fn send_phase(&self, flow: &Flow, phase: Phase, start: Instant, end: Instant) -> Result<u64> {
+        let pacing = Pacing::new(&self.settings, end - start);
         let mut writer = DatagramWriter::new(self.token, self.settings.payload_bytes);
-        let start = Instant::now();
-        let end = start + self.duration;
-        let mut peer_check = PeriodicCheck::starting_at(start);
-        let mut now = start;
+        let mut now = Instant::now();
         let mut sent = 0;
-        progress.restart(start);
-        while now < end {
-            if peer_check.is_due(now) {
-                self.ensure_peer_is_present()?;
-            }
+        while now < end && !flow.is_cancelled() {
             let due = pacing.send_offset(sent).map_or(end, |offset| start + offset);
             if due > now {
                 sleep_towards(due.min(end));
-            } else if self.transmit(writer.data(sent, now.duration_since(start)))? {
-                progress.add_bytes(self.settings.payload_bytes.into());
+            } else if self.transmit(match phase {
+                Phase::Warmup => writer.warmup(),
+                Phase::Measured => writer.data(sent, now.duration_since(start)),
+            })? {
+                flow.add_bytes(self.settings.payload_bytes.into());
                 sent += 1;
             }
             now = Instant::now();
-            progress.print_if_due(now)?;
         }
         Ok(sent)
     }
@@ -209,34 +150,37 @@ impl UdpChannel<'_> {
     }
 
     /// Collects packets until the sender has announced its total and the line went quiet.
-    fn collect_arrivals(&self, progress: &mut Progress) -> Result<Arrivals> {
+    pub fn receive(&self, flow: &Flow) -> Result<UdpReport> {
         let mut arrivals = Arrivals::new();
         let mut buffer = [0; RECEIVE_BUFFER_LENGTH];
         let start = Instant::now();
-        let deadline = start + self.duration + FINISH_LIMIT;
-        let mut peer_check = PeriodicCheck::starting_at(start);
         let mut last_arrival = start;
-        let mut now = start;
-        progress.restart(start);
-        while now < deadline {
-            let received = self.receive_packet(&mut buffer)?;
-            now = Instant::now();
-            if let Some(packet) = received {
-                arrivals.record(packet.sequence, packet.sent_at, now.duration_since(start));
-                progress.add_bytes(self.settings.payload_bytes.into());
+        loop {
+            let received = self.receive_datagram(&mut buffer)?;
+            let now = Instant::now();
+            if let Some(datagram) = received {
+                flow.start();
+                flow.add_bytes(self.settings.payload_bytes.into());
                 last_arrival = now;
+                if let Datagram::Data(packet) = datagram {
+                    arrivals.record(packet.sequence, packet.sent_at, now.duration_since(start));
+                }
             }
-            progress.print_if_due(now)?;
             let line_is_quiet = now.duration_since(last_arrival) >= LINGER;
-            if peer_check.is_due(now) && self.sender_has_finished()? && line_is_quiet {
-                return Ok(arrivals);
+            match flow.packet_count.get() {
+                Some(&sent) if line_is_quiet => {
+                    return arrivals
+                        .report(sent, self.settings.payload_bytes)
+                        .ok_or(Error::InvalidMessage("fewer packets sent than received"));
+                }
+                _ if flow.is_cancelled() => return Err(Error::Disconnected),
+                _ => {}
             }
         }
-        Err(Error::Timeout("waiting for the sender to finish"))
     }
 
     /// Returns `None` when nothing arrived in time or the datagram is not part of the test.
-    fn receive_packet(&self, buffer: &mut [u8]) -> Result<Option<datagram::Packet>> {
+    fn receive_datagram(&self, buffer: &mut [u8]) -> Result<Option<Datagram>> {
         let length = match self.socket.recv(buffer) {
             Ok(length) => length,
             Err(error) if is_retryable(&error) => return Ok(None),
@@ -245,24 +189,7 @@ impl UdpChannel<'_> {
         if length != usize::from(self.settings.payload_bytes) {
             return Ok(None);
         }
-        match datagram::decode(&buffer[..length], self.token) {
-            Some(Datagram::Data(packet)) => Ok(Some(packet)),
-            _ => Ok(None),
-        }
-    }
-
-    fn sender_has_finished(&self) -> Result<bool> {
-        match peer_state(self.control)? {
-            PeerState::Quiet => Ok(false),
-            PeerState::MessageWaiting => Ok(true),
-            PeerState::Closed => Err(Error::Disconnected),
-        }
-    }
-
-    fn ensure_peer_is_present(&self) -> Result<()> {
-        match peer_state(self.control)? {
-            PeerState::Closed => Err(Error::Disconnected),
-            PeerState::Quiet | PeerState::MessageWaiting => Ok(()),
-        }
+        Ok(datagram::decode(&buffer[..length], self.token)
+            .filter(|datagram| matches!(datagram, Datagram::Data(_) | Datagram::Warmup)))
     }
 }

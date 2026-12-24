@@ -7,25 +7,31 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::cli::ServerOptions;
-use crate::connection::{prepare, read_message, send_message};
+use crate::connection::{Control, prepare, read_message, send_message};
 use crate::error::{Error, Result};
-use crate::format;
-use crate::progress::Progress;
-use crate::protocol::{self, REQUEST_LENGTH, Rejection, Response};
+use crate::flow::Side;
+use crate::format::{self, total_bytes};
+use crate::latency::Pinger;
+use crate::protocol::{self, AbortReason, Message, OPENING_LENGTH, Opening, Rejection, Response};
 use crate::random::session_token;
-use crate::settings::{Direction, TestSettings, Transport, UdpSettings};
-use crate::tcp;
-use crate::udp::{self, UdpChannel};
+use crate::session::{self, Media, Results};
+use crate::settings::{TestSettings, Transport};
+use crate::tcp::DataStream;
+use crate::udp::{UdpChannel, bind_server_socket};
+use joins::{Booking, JoinDesk, Joined};
 use log::Log;
-use slot::Slots;
+use slot::{SlotGuard, Slots};
 
+mod joins;
 mod log;
 mod slot;
 mod timestamp;
 
-const MAX_CONNECTIONS: usize = 32;
+/// Leaves room for handshakes next to a test with 16 streams in both directions.
+const MAX_CONNECTIONS: usize = 64;
 const CONCURRENT_TESTS: usize = 1;
 const HANDSHAKE_LIMIT: Duration = Duration::from_secs(5);
+const IDLE_PHASE_LIMIT: Duration = Duration::from_secs(5);
 /// Longer than a finished test needs to wind down, so back-to-back tests are not refused.
 const TEST_SLOT_WAIT: Duration = Duration::from_secs(3);
 const ACCEPT_RETRY_PAUSE: Duration = Duration::from_millis(100);
@@ -37,23 +43,25 @@ pub fn run(options: &ServerOptions, output: &mut dyn Write) -> Result<()> {
     let shared = Shared {
         connection_slots: Arc::new(Slots::new(MAX_CONNECTIONS)),
         test_slots: Arc::new(Slots::new(CONCURRENT_TESTS)),
+        join_desk: Arc::default(),
         log: Log::start(io::stderr()).map_err(Error::Listen)?,
     };
     accept_forever(&listener, &shared)
 }
 
-/// What all sessions share.
+/// What all connections share.
 #[derive(Clone)]
 struct Shared {
     connection_slots: Arc<Slots>,
     test_slots: Arc<Slots>,
+    join_desk: Arc<JoinDesk>,
     log: Log,
 }
 
 fn accept_forever(listener: &TcpListener, shared: &Shared) -> ! {
     loop {
         match listener.accept() {
-            Ok((stream, peer)) => spawn_session(stream, peer, shared),
+            Ok((stream, peer)) => spawn_handler(stream, peer, shared),
             Err(error) => {
                 shared.log.write(format!("cannot accept a connection: {error}"));
                 thread::sleep(ACCEPT_RETRY_PAUSE);
@@ -62,42 +70,46 @@ fn accept_forever(listener: &TcpListener, shared: &Shared) -> ! {
     }
 }
 
-fn spawn_session(stream: TcpStream, peer: SocketAddr, shared: &Shared) {
+fn spawn_handler(stream: TcpStream, peer: SocketAddr, shared: &Shared) {
     let Some(connection_slot) = Slots::acquire(&shared.connection_slots, Duration::ZERO) else {
         shared.log.write(format!("{peer}: dropped, too many connections"));
         return;
     };
-    let session_shared = shared.clone();
-    let session = move || {
-        let _connection_slot = connection_slot;
-        let outcome = serve(&stream, &session_shared.test_slots).unwrap_or_else(|error| error.to_string());
-        session_shared.log.write(format!("{peer}: {outcome}"));
+    let handler_shared = shared.clone();
+    let handler = move || match handle_connection(stream, connection_slot, &handler_shared) {
+        Ok(Some(summary)) => handler_shared.log.write(format!("{peer}: {summary}")),
+        Ok(None) => {}
+        Err(error) => handler_shared.log.write(format!("{peer}: {error}")),
     };
-    if let Err(error) = thread::Builder::new().spawn(session) {
+    if let Err(error) = thread::Builder::new().spawn(handler) {
         shared.log.write(format!("{peer}: cannot start a thread: {error}"));
     }
 }
 
-fn serve(stream: &TcpStream, test_slots: &Arc<Slots>) -> Result<String> {
-    prepare(stream)?;
-    let settings = read_request(stream)?;
-    let Some(_test_slot) = Slots::acquire(test_slots, TEST_SLOT_WAIT) else {
-        return Err(reject(stream, Rejection::Busy));
-    };
-    match settings.transport {
-        Transport::Tcp => serve_tcp(stream, &settings),
-        Transport::Udp(udp) => serve_udp(stream, &settings, udp),
+/// Returns the summary of a test, or `None` for a stream that joined one.
+fn handle_connection(stream: TcpStream, slot: SlotGuard, shared: &Shared) -> Result<Option<String>> {
+    prepare(&stream)?;
+    match read_opening(&stream)? {
+        Opening::Join(join) => {
+            let data = DataStream { direction: join.direction, index: join.index, stream };
+            if shared.join_desk.deliver(join.token, Joined { data, slot }) {
+                return Ok(None);
+            }
+            Err(Error::InvalidMessage("data stream without a test"))
+        }
+        Opening::Test(settings) => {
+            let Some(_test_slot) = Slots::acquire(&shared.test_slots, TEST_SLOT_WAIT) else {
+                return Err(reject(&stream, Rejection::Busy));
+            };
+            serve_test(stream, &settings, shared).map(Some)
+        }
     }
 }
 
-fn read_request(stream: &TcpStream) -> Result<TestSettings> {
+fn read_opening(stream: &TcpStream) -> Result<Opening> {
     let deadline = Instant::now() + HANDSHAKE_LIMIT;
-    let request: [u8; REQUEST_LENGTH] = read_message(stream, deadline, "waiting for the handshake")?;
-    protocol::decode_request(&request).map_err(|rejection| reject(stream, rejection))
-}
-
-fn accept(stream: &TcpStream, token: u64) -> Result<()> {
-    send_message(stream, &protocol::encode_response(Response::Accepted { token }))
+    let opening: [u8; OPENING_LENGTH] = read_message(stream, deadline, "waiting for the handshake")?;
+    protocol::decode_opening(&opening).map_err(|rejection| reject(stream, rejection))
 }
 
 /// Tells the client why, and returns the error to log. A client that has already gone does
@@ -108,34 +120,89 @@ fn reject(stream: &TcpStream, rejection: Rejection) -> Error {
     Error::Rejected(rejection)
 }
 
-fn serve_tcp(stream: &TcpStream, settings: &TestSettings) -> Result<String> {
-    accept(stream, session_token())?;
-    let mut silent = io::sink();
-    let mut progress = Progress::new(&mut silent, settings.duration());
-    let report = match settings.direction {
-        Direction::Upload => tcp::receive(stream, settings.duration(), &mut progress),
-        Direction::Download => tcp::send(stream, settings.duration(), &mut progress),
-    }?;
-    let speed = format::bits_per_second(report.bytes, report.elapsed);
-    Ok(format!("TCP {} {}", settings.direction, format::rate(speed)))
+fn serve_test(stream: TcpStream, settings: &TestSettings, shared: &Shared) -> Result<String> {
+    let token = session_token();
+    let udp_channel = match settings.transport {
+        Transport::Tcp => None,
+        Transport::Udp(udp) => {
+            let socket =
+                bind_server_socket(&stream).map_err(|_| reject(&stream, Rejection::UdpUnavailable))?;
+            Some(UdpChannel { socket, token, settings: udp })
+        }
+    };
+    let booking = JoinDesk::book(&shared.join_desk, token);
+    send_message(&stream, &protocol::encode_response(Response::Accepted { token }))?;
+    let mut control = Control::new(stream)?;
+    let outcome = run_test(&mut control, settings, udp_channel, booking);
+    match &outcome {
+        Ok(_) => control.drain(),
+        Err(Error::NoHello) => control.abort(AbortReason::UdpBlocked),
+        Err(Error::Stalled | Error::Timeout(_)) => control.abort(AbortReason::Stalled),
+        Err(_) => {}
+    }
+    outcome.map(|results| summarize(settings, &results))
 }
 
-fn serve_udp(stream: &TcpStream, settings: &TestSettings, udp: UdpSettings) -> Result<String> {
-    let socket = udp::bind_server_socket(stream).map_err(|_| reject(stream, Rejection::UdpUnavailable))?;
-    let channel = UdpChannel {
-        control: stream,
-        socket,
-        token: session_token(),
-        settings: udp,
-        duration: settings.duration(),
+fn run_test(
+    control: &mut Control,
+    settings: &TestSettings,
+    udp_channel: Option<UdpChannel>,
+    booking: Booking,
+) -> Result<Results> {
+    answer_idle_pings(control)?;
+    let mut stream_slots = Vec::new();
+    let media = match udp_channel {
+        Some(channel) => {
+            channel.await_hello(control)?;
+            Media::Udp(channel)
+        }
+        None => {
+            let (streams, slots) = booking
+                .collect(control, settings)?
+                .into_iter()
+                .map(|joined| (joined.data, joined.slot))
+                .unzip();
+            stream_slots = slots;
+            Media::Tcp(streams)
+        }
     };
-    accept(stream, channel.token)?;
-    channel.await_client()?;
-    let mut silent = io::sink();
-    let mut progress = Progress::new(&mut silent, settings.duration());
-    let report = match settings.direction {
-        Direction::Upload => channel.receive(&mut progress),
-        Direction::Download => channel.send(&mut progress),
-    }?;
-    Ok(format!("UDP {} {} of {} packets lost", settings.direction, report.lost, report.sent()))
+    drop(booking);
+    control.send(&Message::Start)?;
+    let results =
+        session::run(control, settings, Side::Server, &media, &mut Pinger::default(), &mut |_| Ok(()));
+    drop(stream_slots);
+    results
+}
+
+/// Serves the idle latency measurement until the client moves on.
+fn answer_idle_pings(control: &mut Control) -> Result<()> {
+    let deadline = Instant::now() + IDLE_PHASE_LIMIT;
+    while Instant::now() < deadline {
+        match control.poll()? {
+            Some(Message::Ping(id)) => control.send(&Message::Pong(id))?,
+            Some(Message::Prepare) => return Ok(()),
+            Some(_) => return Err(Error::InvalidMessage("not expected before the test starts")),
+            None => {}
+        }
+    }
+    Err(Error::Timeout("waiting for the client to get ready"))
+}
+
+fn summarize(settings: &TestSettings, results: &Results) -> String {
+    let summaries: Vec<String> = settings
+        .traffic
+        .directions()
+        .iter()
+        .map(|&direction| match results.udp.get(&direction) {
+            Some(report) => format!("UDP {direction} {} of {} packets lost", report.lost, report.sent()),
+            None => {
+                let bytes = total_bytes(&results.tcp_bytes(direction));
+                format!(
+                    "TCP {direction} {}",
+                    format::rate(format::bits_per_second(bytes, settings.duration()))
+                )
+            }
+        })
+        .collect();
+    summaries.join(", ")
 }

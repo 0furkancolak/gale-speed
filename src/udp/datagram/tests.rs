@@ -18,6 +18,13 @@ fn hello_survives_a_round_trip() {
 }
 
 #[test]
+fn warmup_has_the_payload_size_and_is_not_data() {
+    let mut writer = DatagramWriter::new(TOKEN, 64);
+    assert_eq!(writer.warmup().len(), 64);
+    assert_eq!(decode(writer.warmup(), TOKEN), Some(Datagram::Warmup));
+}
+
+#[test]
 fn foreign_token_is_ignored() {
     assert_eq!(decode(&hello(TOKEN), TOKEN + 1), None);
 }

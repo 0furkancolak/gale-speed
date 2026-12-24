@@ -1,45 +1,79 @@
 //! Runs the requested tests against a server and prints the results.
 
 use std::io::{self, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
-use crate::cli::ClientOptions;
-use crate::connection::{prepare, read_message, send_message};
+use crate::cli::{ClientOptions, OutputFormat};
+use crate::connection::{Control, POLL_INTERVAL, prepare, read_message, send_message};
 use crate::error::{Error, Result};
-use crate::format;
-use crate::progress::Progress;
-use crate::protocol::{self, RESPONSE_LENGTH, Response, TcpReport, UdpReport};
-use crate::settings::{Direction, TestSettings, Transport, UdpSettings};
-use crate::tcp;
-use crate::udp::{self, UdpChannel};
+use crate::flow::Side;
+use crate::latency::Pinger;
+use crate::progress::Interval;
+use crate::protocol::{self, Join, Message, RESPONSE_LENGTH, Response};
+use crate::report::{self, TestReport};
+use crate::session::{self, Media};
+use crate::settings::{TestSettings, Transport, UdpSettings};
+use crate::tcp::DataStream;
+use crate::udp::{UdpChannel, connect_client_socket};
 
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
 const HANDSHAKE_LIMIT: Duration = Duration::from_secs(10);
+/// Longer than the server waits, so that normally the server decides and both sides report
+/// the same reason.
+const START_LIMIT: Duration = Duration::from_secs(10);
 
 pub fn run(options: &ClientOptions, output: &mut dyn Write) -> Result<()> {
-    for &direction in options.direction.directions() {
-        let settings =
-            TestSettings { transport: options.transport, direction, duration_secs: options.duration_secs };
-        run_test(options, &settings, output)?;
+    match options.output {
+        OutputFormat::Text => run_tests(options, output).map(|_| ()),
+        OutputFormat::Json => run_for_json(options, output),
     }
-    Ok(())
 }
 
-fn run_test(options: &ClientOptions, settings: &TestSettings, output: &mut dyn Write) -> Result<()> {
+fn run_for_json(options: &ClientOptions, output: &mut dyn Write) -> Result<()> {
+    let outcome = run_tests(options, &mut io::sink());
+    let document = match &outcome {
+        Ok(reports) => report::success(reports),
+        Err(error) => report::failure(&error.to_string()),
+    };
+    print_line(output, &document.to_string())?;
+    outcome.map(|_| ())
+}
+
+fn run_tests(options: &ClientOptions, output: &mut dyn Write) -> Result<Vec<TestReport>> {
+    let tests = options.direction.tests().iter();
+    tests.map(|&traffic| run_test(options, options.settings(traffic), output)).collect()
+}
+
+fn run_test(options: &ClientOptions, settings: TestSettings, output: &mut dyn Write) -> Result<TestReport> {
     let stream = connect(&options.host, options.port)?;
-    let token = shake_hands(&stream, settings)?;
-    print_heading(&stream, settings, output)?;
-    match settings.transport {
-        Transport::Tcp => {
-            let report = measure_tcp(&stream, settings, output)?;
-            print_tcp_summary(&report, output)
-        }
-        Transport::Udp(udp) => {
-            let report = measure_udp(&stream, settings, udp, token, output)?;
-            print_udp_summary(&report, settings.duration(), udp, output)
-        }
-    }
+    let server = stream.peer_addr()?;
+    let token = shake_hands(&stream, &settings)?;
+    print_line(output, &report::heading(&settings, server))?;
+
+    let mut control = Control::new(stream)?;
+    let mut pinger = Pinger::default();
+    pinger.measure_idle(&mut control)?;
+    control.send(&Message::Prepare)?;
+    let media = open_media(&mut control, &settings, token, &mut pinger)?;
+
+    let mut intervals = Vec::new();
+    let mut on_interval = |interval: Interval| {
+        print_line(output, &report::interval_line(&settings, &interval))?;
+        intervals.push(interval);
+        Ok(())
+    };
+    let results = session::run(&mut control, &settings, Side::Client, &media, &mut pinger, &mut on_interval)?;
+    let report = TestReport {
+        settings,
+        server,
+        intervals,
+        idle_latency: pinger.idle(),
+        loaded_latency: pinger.loaded(),
+        results,
+    };
+    report::summary(&report).iter().try_for_each(|line| print_line(output, line))?;
+    Ok(report)
 }
 
 fn connect(host: &str, port: u16) -> Result<TcpStream> {
@@ -47,15 +81,18 @@ fn connect(host: &str, port: u16) -> Result<TcpStream> {
         (host, port).to_socket_addrs().map_err(|source| Error::Resolve { host: host.to_owned(), source })?;
     let mut last_failure = io::Error::new(io::ErrorKind::NotFound, "the host has no address");
     for address in addresses {
-        match TcpStream::connect_timeout(&address, CONNECT_LIMIT) {
-            Ok(stream) => {
-                prepare(&stream)?;
-                return Ok(stream);
-            }
+        match connect_address(&address) {
+            Ok(stream) => return Ok(stream),
             Err(error) => last_failure = error,
         }
     }
     Err(Error::Connect { host: host.to_owned(), source: last_failure })
+}
+
+fn connect_address(address: &SocketAddr) -> io::Result<TcpStream> {
+    let stream = TcpStream::connect_timeout(address, CONNECT_LIMIT)?;
+    prepare(&stream)?;
+    Ok(stream)
 }
 
 fn shake_hands(stream: &TcpStream, settings: &TestSettings) -> Result<u64> {
@@ -69,90 +106,75 @@ fn shake_hands(stream: &TcpStream, settings: &TestSettings) -> Result<u64> {
     }
 }
 
-fn measure_tcp(stream: &TcpStream, settings: &TestSettings, output: &mut dyn Write) -> Result<TcpReport> {
-    let mut progress = Progress::new(output, settings.duration());
-    match settings.direction {
-        Direction::Upload => tcp::send(stream, settings.duration(), &mut progress),
-        Direction::Download => tcp::receive(stream, settings.duration(), &mut progress),
-    }
-}
-
-fn measure_udp(
-    stream: &TcpStream,
+/// Opens what carries the test data and returns once the server has started the test.
+fn open_media(
+    control: &mut Control,
     settings: &TestSettings,
-    udp: UdpSettings,
     token: u64,
-    output: &mut dyn Write,
-) -> Result<UdpReport> {
-    let channel = UdpChannel {
-        control: stream,
-        socket: udp::connect_client_socket(stream)?,
-        token,
-        settings: udp,
-        duration: settings.duration(),
-    };
-    channel.announce()?;
-    let mut progress = Progress::new(output, settings.duration());
-    match settings.direction {
-        Direction::Upload => channel.send(&mut progress),
-        Direction::Download => channel.receive(&mut progress),
-    }
-}
-
-fn print_heading(stream: &TcpStream, settings: &TestSettings, output: &mut dyn Write) -> Result<()> {
-    let target = match settings.transport {
-        Transport::Tcp => String::new(),
-        Transport::Udp(udp) => {
-            format!(", target {}, {} byte packets", format::rate(udp.rate_bps as f64), udp.payload_bytes)
+    pinger: &mut Pinger,
+) -> Result<Media> {
+    match settings.transport {
+        Transport::Tcp => {
+            let streams = open_streams(control, settings, token)?;
+            let timeout = Error::Timeout("waiting for the server to start the test");
+            await_start(control, pinger, || Ok(()), timeout)?;
+            Ok(Media::Tcp(streams))
         }
-    };
-    writeln!(
-        output,
-        "{} {} with {}, {} s{target}",
-        settings.transport,
-        settings.direction,
-        stream.peer_addr()?,
-        settings.duration_secs,
-    )
-    .map_err(Error::Output)
-}
-
-fn print_tcp_summary(report: &TcpReport, output: &mut dyn Write) -> Result<()> {
-    let speed = format::bits_per_second(report.bytes, report.elapsed);
-    writeln!(
-        output,
-        "  Summary: {} received in {:.2} s, {}",
-        format::size(report.bytes),
-        report.elapsed.as_secs_f64(),
-        format::rate(speed),
-    )
-    .map_err(Error::Output)
-}
-
-fn print_udp_summary(
-    report: &UdpReport,
-    duration: Duration,
-    udp: UdpSettings,
-    output: &mut dyn Write,
-) -> Result<()> {
-    let sent = report.sent();
-    let sent_bytes = sent.saturating_mul(udp.payload_bytes.into());
-    let lines = [
-        format!(
-            "Summary: {} sent, {} received",
-            format::rate(format::bits_per_second(sent_bytes, duration)),
-            format::rate(format::bits_per_second(report.received_bytes, duration)),
-        ),
-        format!("Lost {} of {sent} packets ({:.2}%)", report.lost, format::percentage(report.lost, sent),),
-        format!(
-            "Reordered {}, duplicates {}, jitter {:.3} ms",
-            report.reordered,
-            report.duplicates,
-            report.jitter.as_secs_f64() * 1000.0,
-        ),
-    ];
-    for line in lines {
-        writeln!(output, "  {line}").map_err(Error::Output)?;
+        Transport::Udp(udp) => open_udp(control, udp, token, pinger).map(Media::Udp),
     }
-    Ok(())
+}
+
+fn open_streams(control: &Control, settings: &TestSettings, token: u64) -> Result<Vec<DataStream>> {
+    let server = control.stream().peer_addr()?;
+    let mut streams = Vec::new();
+    for &direction in settings.traffic.directions() {
+        for index in 0..settings.parallel {
+            let stream = connect_address(&server)
+                .map_err(|source| Error::Connect { host: server.to_string(), source })?;
+            send_message(&stream, &protocol::encode_join(&Join { token, direction, index }))?;
+            streams.push(DataStream { direction, index, stream });
+        }
+    }
+    Ok(streams)
+}
+
+fn open_udp(
+    control: &mut Control,
+    settings: UdpSettings,
+    token: u64,
+    pinger: &mut Pinger,
+) -> Result<UdpChannel> {
+    let socket = connect_client_socket(control.stream())?;
+    let channel = UdpChannel { socket, token, settings };
+    let timeout = Error::Timeout("reaching the server over UDP (is a firewall blocking the port?)");
+    await_start(control, pinger, || channel.send_hello(), timeout)?;
+    Ok(channel)
+}
+
+/// Repeats `knock` until the server starts the test.
+fn await_start(
+    control: &mut Control,
+    pinger: &mut Pinger,
+    knock: impl Fn() -> Result<()>,
+    timeout: Error,
+) -> Result<()> {
+    let deadline = Instant::now() + START_LIMIT;
+    while Instant::now() < deadline {
+        knock()?;
+        let next_knock = Instant::now() + POLL_INTERVAL;
+        while Instant::now() < next_knock {
+            match control.poll()? {
+                Some(Message::Start) => return Ok(()),
+                // Answers to idle pings may still be on their way.
+                Some(Message::Pong(id)) => pinger.record_pong(id, Instant::now())?,
+                Some(_) => return Err(Error::InvalidMessage("not expected before the test starts")),
+                None => {}
+            }
+        }
+    }
+    Err(timeout)
+}
+
+fn print_line(output: &mut dyn Write, line: &str) -> Result<()> {
+    writeln!(output, "{line}").map_err(Error::Output)
 }

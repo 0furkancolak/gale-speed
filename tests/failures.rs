@@ -8,12 +8,19 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{
-    RunningServer, accepted_token, client_command, read_response, request, run_client, stderr, tcp_upload,
-    udp_upload, wait_for_exit,
+    RawTest, RunningServer, accepted_token, client_command, read_response, request, run_client, stderr,
+    tcp_upload, udp_upload, wait_for_exit,
 };
-use gale_speed::protocol::{self, Rejection, Response};
+use gale_speed::error::Error;
+use gale_speed::protocol::{self, AbortReason, Join, Message, Rejection, Response};
+use gale_speed::settings::Direction;
 
 const LONG_TEST_SECS: u16 = 300;
+/// The idle latency measurement comes first.
+const UNTIL_TRAFFIC_FLOWS: Duration = Duration::from_millis(1500);
+/// The server allows five seconds of silence. This leaves room for a busy machine and is
+/// far below the length of the tests that get stuck.
+const STALL_NOTICED: Duration = Duration::from_secs(12);
 
 /// Runs `behaviour` for a single client on a free port.
 fn fake_server(behaviour: impl FnOnce(TcpStream) + Send + 'static) -> SocketAddr {
@@ -84,6 +91,27 @@ fn server_refuses_another_protocol_version() {
     assert_eq!(read_response(&stream), Response::Rejected(Rejection::UnsupportedVersion));
 }
 
+/// What `gale-speed` 0.1.0 sent for `client HOST --duration 1 --direction upload`.
+#[test]
+fn server_tells_an_old_client_that_the_versions_differ() {
+    const VERSION_1_REQUEST: &[u8; 19] = b"GALE\x01\x01\x01\x00\x01\0\0\0\0\0\0\0\0\0\0";
+    let server = RunningServer::start();
+    let mut stream = server.connect();
+    stream.write_all(VERSION_1_REQUEST).unwrap();
+    assert_eq!(read_response(&stream), Response::Rejected(Rejection::UnsupportedVersion));
+}
+
+/// What a 0.1.0 server answers to a request of any other version.
+#[test]
+fn client_tells_that_an_old_server_has_another_version() {
+    const VERSION_1_REJECTION: &[u8; 14] = b"GALE\x01\x03\0\0\0\0\0\0\0\0";
+    let address = fake_server(|mut stream| {
+        stream.read_exact(&mut [0; protocol::OPENING_LENGTH]).unwrap();
+        stream.write_all(VERSION_1_REJECTION).unwrap();
+    });
+    assert_client_fails(address, &[], "versions differ");
+}
+
 #[test]
 fn silent_client_does_not_block_others_and_is_dropped() {
     let mut server = RunningServer::start();
@@ -120,10 +148,11 @@ fn accepted_client_that_sends_nothing_loses_its_slot() {
 #[test]
 fn client_that_leaves_during_a_tcp_test_frees_the_server() {
     let mut server = RunningServer::start();
-    let mut stream = server.connect();
-    accepted_token(request(&stream, &tcp_upload(LONG_TEST_SECS)));
-    stream.write_all(&[0; 1000]).unwrap();
-    stream.shutdown(Shutdown::Both).unwrap();
+    let mut test = RawTest::request(&server, &tcp_upload(LONG_TEST_SECS));
+    let mut data = test.join_upload(&server);
+    data.write_all(&[0; 1000]).unwrap();
+    data.shutdown(Shutdown::Both).unwrap();
+    drop(test);
     server.assert_serves_a_test();
 }
 
@@ -136,6 +165,99 @@ fn client_that_leaves_before_its_first_datagram_frees_the_server() {
     server.assert_serves_a_test();
 }
 
+fn assert_ended_as_stalled(test: &mut RawTest, started: Instant) {
+    let outcome = test.next_outcome();
+    assert!(matches!(outcome, Err(Error::Aborted(AbortReason::Stalled))), "{outcome:?}");
+    assert!(started.elapsed() < STALL_NOTICED);
+}
+
+#[test]
+fn stuck_tcp_client_loses_its_slot() {
+    let mut server = RunningServer::start();
+    let mut test = RawTest::request(&server, &tcp_upload(LONG_TEST_SECS));
+    let mut data = test.join_upload(&server);
+    data.write_all(&[0; 100_000]).unwrap();
+    assert_ended_as_stalled(&mut test, Instant::now());
+    drop(test);
+    server.assert_serves_a_test();
+}
+
+#[test]
+fn dripping_tcp_client_loses_its_slot_although_it_keeps_pinging() {
+    let mut server = RunningServer::start();
+    let mut test = RawTest::request(&server, &tcp_upload(LONG_TEST_SECS));
+    let mut data = test.join_upload(&server);
+    let started = Instant::now();
+    let error = loop {
+        assert!(started.elapsed() < STALL_NOTICED, "the server is still waiting");
+        let _ = data.write(&[0]);
+        let _ = test.control.send(&Message::Ping(1));
+        match test.next_outcome() {
+            Ok(message) => assert_eq!(message, Message::Pong(1)),
+            Err(error) => break error,
+        }
+        thread::sleep(Duration::from_millis(200));
+    };
+    assert!(matches!(error, Error::Aborted(AbortReason::Stalled)), "{error:?}");
+    drop(test);
+    server.assert_serves_a_test();
+}
+
+#[test]
+fn stuck_udp_client_loses_its_slot() {
+    let mut server = RunningServer::start();
+    let mut test = RawTest::request(&server, &udp_upload(100, LONG_TEST_SECS));
+    let _socket = test.open_udp(&server);
+    assert_ended_as_stalled(&mut test, Instant::now());
+    drop(test);
+    server.assert_serves_a_test();
+}
+
+/// A suspended process keeps its connections open but neither reads nor writes.
+#[test]
+fn suspended_clients_lose_their_slot_in_every_mode() {
+    let suspend = |options: &'static [&'static str]| {
+        let mut server = RunningServer::start_with_unread_log();
+        let options = [options, &["--duration", "300"]].concat();
+        let mut client = client_command(server.address, &options).spawn().unwrap();
+        thread::sleep(UNTIL_TRAFFIC_FLOWS);
+        let signal = std::process::Command::new("kill").args(["-STOP", &client.id().to_string()]).status();
+        assert!(signal.unwrap().success());
+        let suspended = Instant::now();
+        let log = server.next_log_line();
+        let noticed_after = suspended.elapsed();
+        client.kill().unwrap();
+        client.wait().unwrap();
+        assert!(log.contains("no test data moved"), "{options:?}: {log}");
+        assert!(noticed_after < STALL_NOTICED, "{options:?}: {noticed_after:?}");
+        server.assert_serves_a_test();
+    };
+    thread::scope(|scope| {
+        scope.spawn(|| suspend(&["--direction", "upload"]));
+        scope.spawn(|| suspend(&["--direction", "download"]));
+        scope.spawn(|| suspend(&["--udp", "--rate", "1M", "--direction", "upload"]));
+        scope.spawn(|| suspend(&["--udp", "--rate", "1M", "--direction", "download"]));
+    });
+}
+
+#[test]
+fn data_stream_without_a_test_is_dropped() {
+    let mut server = RunningServer::start();
+    let mut stream = server.connect();
+    let join = Join { token: 1, direction: Direction::Upload, index: 0 };
+    stream.write_all(&protocol::encode_join(&join)).unwrap();
+    wait_until_closed(&stream);
+    server.assert_serves_a_test();
+}
+
+#[test]
+fn missing_data_streams_end_the_test() {
+    let server = RunningServer::start();
+    let started = Instant::now();
+    let mut test = RawTest::request(&server, &tcp_upload(LONG_TEST_SECS));
+    assert_ended_as_stalled(&mut test, started);
+}
+
 #[test]
 fn killed_clients_free_the_server_in_every_mode() {
     let mut server = RunningServer::start();
@@ -143,7 +265,7 @@ fn killed_clients_free_the_server_in_every_mode() {
         for transport in [&[][..], &["--udp"][..]] {
             let options = [&["--duration", "300", "--direction", direction][..], transport].concat();
             let mut client = client_command(server.address, &options).spawn().unwrap();
-            thread::sleep(Duration::from_millis(500));
+            thread::sleep(UNTIL_TRAFFIC_FLOWS);
             assert!(client.try_wait().unwrap().is_none(), "the client ended too early");
             client.kill().unwrap();
             client.wait().unwrap();
@@ -163,7 +285,7 @@ fn client_ends_when_the_server_dies_during_a_test() {
         let server = RunningServer::start();
         let options = [options, &["--duration", "300"]].concat();
         let mut client = client_command(server.address, &options).spawn().unwrap();
-        thread::sleep(Duration::from_millis(500));
+        thread::sleep(UNTIL_TRAFFIC_FLOWS);
         assert!(client.try_wait().unwrap().is_none(), "the client ended too early");
         drop(server);
         let output = wait_for_exit(client);
@@ -197,7 +319,7 @@ fn unread_log_does_not_stop_the_server() {
     let mut server = RunningServer::start_with_unread_log();
     for _ in 0..REFUSED_CONNECTIONS {
         let mut stream = server.connect();
-        stream.write_all(&[0; protocol::REQUEST_LENGTH]).unwrap();
+        stream.write_all(&[0; protocol::OPENING_LENGTH]).unwrap();
         assert_eq!(read_response(&stream), Response::Rejected(Rejection::InvalidRequest));
     }
     server.assert_serves_a_test();
@@ -238,7 +360,7 @@ fn both_sides_explain_udp_dropped_on_the_way() {
 #[test]
 fn client_does_not_blame_a_firewall_when_the_server_leaves() {
     let address = fake_server(|mut stream| {
-        stream.read_exact(&mut [0; protocol::REQUEST_LENGTH]).unwrap();
+        stream.read_exact(&mut [0; protocol::OPENING_LENGTH]).unwrap();
         let response = protocol::encode_response(Response::Accepted { token: 1 });
         stream.write_all(&response).unwrap();
     });

@@ -11,6 +11,7 @@ mod tests;
 
 const KIND_HELLO: u8 = 1;
 const KIND_DATA: u8 = 2;
+const KIND_WARMUP: u8 = 3;
 
 /// Far above what the rate and duration limits allow, and low enough for safe arithmetic.
 const SEQUENCE_LIMIT: u64 = 1 << 48;
@@ -25,6 +26,8 @@ pub struct Packet {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Datagram {
     Hello,
+    /// Load sent in the omitted seconds. It has the size of data but is not counted.
+    Warmup,
     Data(Packet),
 }
 
@@ -42,6 +45,7 @@ pub fn decode(bytes: &[u8], token: u64) -> Option<Datagram> {
     }
     match fields.u8().ok()? {
         KIND_HELLO => Some(Datagram::Hello),
+        KIND_WARMUP => Some(Datagram::Warmup),
         KIND_DATA => {
             let sequence = fields.u64().ok()?;
             let sent_at = Duration::from_micros(fields.u64().ok()?);
@@ -63,12 +67,20 @@ impl DatagramWriter {
     }
 
     pub fn data(&mut self, sequence: u64, sent_at: Duration) -> &[u8] {
+        self.write(KIND_DATA, sequence, sent_at)
+    }
+
+    pub fn warmup(&mut self) -> &[u8] {
+        self.write(KIND_WARMUP, 0, Duration::ZERO)
+    }
+
+    fn write(&mut self, kind: u8, sequence: u64, sent_at: Duration) -> &[u8] {
         let sent_at_micros = sent_at.as_micros() as u64;
         let header = self
             .token
             .to_be_bytes()
             .into_iter()
-            .chain([KIND_DATA])
+            .chain([kind])
             .chain(sequence.to_be_bytes())
             .chain(sent_at_micros.to_be_bytes());
         for (target, byte) in self.buffer.iter_mut().zip(header) {

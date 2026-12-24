@@ -1,75 +1,67 @@
-//! One TCP stream measured by the side that receives it.
+//! Moves the data of one TCP stream. The receiving side is the one that measures.
 //!
-//! The sender writes for the agreed duration. The receiver counts for the same duration
-//! from the first byte on, then returns its report over the same connection.
+//! All streams of a direction share one clock. It starts when the sender starts, or when
+//! the first byte of any stream reaches the receiver.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use crate::connection::{drain_until_closed, is_retryable, read_message, send_message, wait_for_data};
+use crate::connection::is_retryable;
 use crate::error::{Error, Result};
-use crate::progress::Progress;
-use crate::protocol::TcpReport;
+use crate::flow::Flow;
 use crate::random::incompressible_bytes;
+use crate::settings::Direction;
 
 const CHUNK_LENGTH: usize = 128 * 1024;
-const FIRST_BYTE_LIMIT: Duration = Duration::from_secs(5);
-const REPORT_LIMIT: Duration = Duration::from_secs(10);
-const DRAIN_LIMIT: Duration = Duration::from_secs(2);
 
-pub fn send(stream: &TcpStream, duration: Duration, progress: &mut Progress) -> Result<TcpReport> {
-    write_for(stream, duration, progress)?;
-    let report_deadline = Instant::now() + REPORT_LIMIT;
-    let message = read_message(stream, report_deadline, "waiting for the report")?;
-    TcpReport::decode(&message)
+pub struct DataStream {
+    pub direction: Direction,
+    pub index: u8,
+    pub stream: TcpStream,
 }
 
-pub fn receive(stream: &TcpStream, duration: Duration, progress: &mut Progress) -> Result<TcpReport> {
-    wait_for_data(stream, Instant::now() + FIRST_BYTE_LIMIT, "waiting for test data")?;
-    let report = count_for(stream, duration, progress)?;
-    send_message(stream, &report.encode())?;
-    drain_until_closed(stream, DRAIN_LIMIT);
-    Ok(report)
-}
-
-fn write_for(mut stream: &TcpStream, duration: Duration, progress: &mut Progress) -> Result<()> {
+pub fn send(mut stream: &TcpStream, flow: &Flow) -> Result<()> {
     let chunk = incompressible_bytes(CHUNK_LENGTH);
-    let start = Instant::now();
-    let mut now = start;
-    progress.restart(start);
-    while now.duration_since(start) < duration {
+    let end = flow.start() + flow.total;
+    while Instant::now() < end && !flow.is_cancelled() {
         match stream.write(&chunk) {
-            Ok(count) => progress.add_bytes(count),
+            Ok(count) => flow.add_bytes(count),
             Err(error) if is_retryable(&error) => {}
             Err(error) => return Err(error.into()),
         }
-        now = Instant::now();
-        progress.print_if_due(now)?;
     }
     Ok(())
 }
 
-fn count_for(mut stream: &TcpStream, duration: Duration, progress: &mut Progress) -> Result<TcpReport> {
+/// Returns the bytes that arrived in the measured time.
+pub fn receive(mut stream: &TcpStream, flow: &Flow) -> Result<u64> {
     let mut chunk = vec![0; CHUNK_LENGTH];
-    let start = Instant::now();
-    let end = start + duration;
-    let mut now = start;
-    let mut bytes = 0;
-    progress.restart(start);
-    while now < end {
+    let mut measured_bytes = 0;
+    while !has_ended(flow) && !flow.is_cancelled() {
         match stream.read(&mut chunk) {
             Ok(0) => return Err(Error::Disconnected),
             Ok(count) => {
-                now = Instant::now();
-                bytes += count as u64;
-                progress.add_bytes(count);
+                if is_measured_now(flow) {
+                    measured_bytes += count as u64;
+                }
+                flow.add_bytes(count);
             }
-            // Waiting in vain past the end must not stretch the measured time.
-            Err(error) if is_retryable(&error) => now = Instant::now().min(end),
+            Err(error) if is_retryable(&error) => {}
             Err(error) => return Err(error.into()),
         }
-        progress.print_if_due(now)?;
     }
-    Ok(TcpReport { bytes, elapsed: now.duration_since(start) })
+    Ok(measured_bytes)
+}
+
+fn has_ended(flow: &Flow) -> bool {
+    flow.started_at().is_some_and(|start| start.elapsed() >= flow.total)
+}
+
+/// The first chunk starts the clock and is not counted itself, because it arrived before
+/// any measured time had passed.
+fn is_measured_now(flow: &Flow) -> bool {
+    let is_first_chunk = flow.started_at().is_none();
+    let elapsed = flow.start().elapsed();
+    !is_first_chunk && (flow.omit..flow.total).contains(&elapsed)
 }

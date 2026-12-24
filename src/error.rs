@@ -1,7 +1,7 @@
 use std::fmt;
 use std::io;
 
-use crate::protocol::Rejection;
+use crate::protocol::{AbortReason, Rejection};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -13,6 +13,12 @@ pub enum Error {
     Disconnected,
     /// The peer sent bytes that do not follow the protocol.
     InvalidMessage(&'static str),
+    /// No UDP packet of the client reached the server.
+    NoHello,
+    /// Nothing moved for too long, although both sides are still connected.
+    Stalled,
+    /// The other side ended the test and said why.
+    Aborted(AbortReason),
     /// The server refused to run the test.
     Rejected(Rejection),
     Resolve {
@@ -35,6 +41,11 @@ impl fmt::Display for Error {
             Self::Timeout(step) => write!(f, "timed out while {step}"),
             Self::Disconnected => write!(f, "the other side closed the connection mid-test"),
             Self::InvalidMessage(reason) => write!(f, "invalid message received: {reason}"),
+            Self::NoHello => f.write_str(
+                "timed out while waiting for the client's first datagram (is a firewall blocking UDP?)",
+            ),
+            Self::Stalled => write!(f, "{}", AbortReason::Stalled),
+            Self::Aborted(reason) => write!(f, "the server ended the test: {reason}"),
             Self::Rejected(rejection) => write!(f, "the server refused the test: {rejection}"),
             Self::Resolve { host, source } => write!(f, "cannot resolve {host}: {source}"),
             Self::Connect { host, source } => write!(f, "cannot connect to {host}: {source}"),
