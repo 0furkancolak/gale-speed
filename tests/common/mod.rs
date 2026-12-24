@@ -41,6 +41,13 @@ impl RunningServer {
         Self { process, address }
     }
 
+    /// Reads the next log line of a server started with `start_with_unread_log`.
+    pub fn next_log_line(&mut self) -> String {
+        let mut line = String::new();
+        BufReader::new(self.process.stderr.as_mut().unwrap()).read_line(&mut line).unwrap();
+        line
+    }
+
     pub fn connect(&self) -> TcpStream {
         let stream = TcpStream::connect(self.address).unwrap();
         stream.set_read_timeout(Some(PATIENCE)).unwrap();

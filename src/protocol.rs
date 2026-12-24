@@ -23,6 +23,9 @@ pub const PACKET_COUNT_LENGTH: usize = 8;
 
 /// Sent by the server once a UDP datagram of the client has reached it.
 pub const UDP_READY: [u8; 1] = [1];
+/// Sent by the server instead when it gives up waiting. Without it the client could not tell
+/// blocked UDP from a server that went away.
+pub const UDP_NOT_RECEIVED: [u8; 1] = [2];
 
 mod code {
     pub const TCP: u8 = 1;

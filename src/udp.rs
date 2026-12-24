@@ -14,7 +14,7 @@ use crate::connection::{
 use crate::error::{Error, Result};
 use crate::platform::is_send_queue_full;
 use crate::progress::Progress;
-use crate::protocol::{PACKET_COUNT_LENGTH, UDP_READY, UdpReport};
+use crate::protocol::{PACKET_COUNT_LENGTH, UDP_NOT_RECEIVED, UDP_READY, UdpReport};
 use crate::settings::{PAYLOAD_LIMITS_BYTES, UdpSettings};
 use arrivals::Arrivals;
 use datagram::{Datagram, DatagramWriter};
@@ -26,7 +26,11 @@ mod pacing;
 
 /// One byte longer than any valid datagram, so an oversized one is noticed.
 const RECEIVE_BUFFER_LENGTH: usize = *PAYLOAD_LIMITS_BYTES.end() as usize + 1;
-const HELLO_LIMIT: Duration = Duration::from_secs(5);
+const SERVER_HELLO_LIMIT: Duration = Duration::from_secs(5);
+/// Longer than the server's limit, so that normally the server decides and both sides
+/// report the same reason.
+const CLIENT_HELLO_LIMIT: Duration = Duration::from_secs(10);
+const UDP_BLOCKED: Error = Error::Timeout("reaching the server over UDP (is a firewall blocking the port?)");
 /// Silence after the last packet that is taken as "nothing more is on its way".
 const LINGER: Duration = Duration::from_millis(500);
 /// How long the end of a test may lag behind the agreed duration.
@@ -97,18 +101,19 @@ impl UdpChannel<'_> {
     /// the way back through a NAT for download tests.
     pub fn announce(&self) -> Result<()> {
         let hello = datagram::hello(self.token);
-        let deadline = Instant::now() + HELLO_LIMIT;
+        let deadline = Instant::now() + CLIENT_HELLO_LIMIT;
         while Instant::now() < deadline {
             self.send_hello(&hello)?;
             let attempt_deadline = Instant::now() + POLL_INTERVAL;
             match read_message(self.control, attempt_deadline, "waiting for UDP") {
                 Ok(UDP_READY) => return Ok(()),
+                Ok(UDP_NOT_RECEIVED) => return Err(UDP_BLOCKED),
                 Ok(_) => return Err(Error::InvalidMessage("unexpected UDP ready signal")),
                 Err(Error::Timeout(_)) => {}
                 Err(error) => return Err(error),
             }
         }
-        Err(Error::Timeout("reaching the server over UDP (is a firewall blocking the port?)"))
+        Err(UDP_BLOCKED)
     }
 
     /// A rejecting firewall makes the system report the previous hello as refused. That is
@@ -125,7 +130,7 @@ impl UdpChannel<'_> {
     /// control connection's host, so the server cannot be aimed at someone else.
     pub fn await_client(&self) -> Result<()> {
         let client_ip = self.control.peer_addr()?.ip().to_canonical();
-        let deadline = Instant::now() + HELLO_LIMIT;
+        let deadline = Instant::now() + SERVER_HELLO_LIMIT;
         let mut buffer = [0; RECEIVE_BUFFER_LENGTH];
         while Instant::now() < deadline {
             match self.socket.recv_from(&mut buffer) {
@@ -140,7 +145,8 @@ impl UdpChannel<'_> {
                 Err(error) => return Err(error.into()),
             }
         }
-        Err(Error::Timeout("waiting for the client's first datagram"))
+        send_message(self.control, &UDP_NOT_RECEIVED)?;
+        Err(Error::Timeout("waiting for the client's first datagram (is a firewall blocking UDP?)"))
     }
 
     pub fn send(&self, progress: &mut Progress) -> Result<UdpReport> {

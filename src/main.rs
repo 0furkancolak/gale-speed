@@ -31,7 +31,15 @@ fn execute(command: Command) -> Result<()> {
         Command::Help => writeln!(output, "{}", cli::USAGE).map_err(Error::Output),
         Command::Version => writeln!(output, "{}", cli::VERSION).map_err(Error::Output),
         Command::Server(options) => server::run(&options, &mut output),
-        Command::Client(options) => client::run(&options, &mut output),
+        Command::Client(options) => ignore_closed_reader(client::run(&options, &mut output)),
+    }
+}
+
+/// `gale-speed client ... | head` closes the pipe once it has seen enough, which is no failure.
+fn ignore_closed_reader(result: Result<()>) -> Result<()> {
+    match result {
+        Err(Error::Output(error)) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        other => other,
     }
 }
 

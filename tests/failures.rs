@@ -2,8 +2,8 @@
 
 mod common;
 
-use std::io::{Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -21,6 +21,26 @@ fn fake_server(behaviour: impl FnOnce(TcpStream) + Send + 'static) -> SocketAddr
     let address = listener.local_addr().unwrap();
     thread::spawn(move || behaviour(listener.accept().unwrap().0));
     address
+}
+
+/// Forwards TCP to the server and swallows UDP, like a firewall that drops it. Replies are
+/// held back so that the server's clock always runs ahead of the client's.
+fn tcp_only_relay(server: SocketAddr) -> SocketAddr {
+    const REPLY_DELAY: Duration = Duration::from_secs(1);
+    fake_server(move |mut client| {
+        let _udp_sink = UdpSocket::bind(client.local_addr().unwrap()).unwrap();
+        let mut upstream = TcpStream::connect(server).unwrap();
+        let (mut client_input, mut upstream_output) =
+            (client.try_clone().unwrap(), upstream.try_clone().unwrap());
+        thread::spawn(move || {
+            let _ = std::io::copy(&mut client_input, &mut upstream_output);
+            let _ = upstream_output.shutdown(Shutdown::Write);
+        });
+        upstream.peek(&mut [0]).unwrap();
+        thread::sleep(REPLY_DELAY);
+        let _ = std::io::copy(&mut upstream, &mut client);
+        let _ = client.shutdown(Shutdown::Write);
+    })
 }
 
 fn assert_client_fails(server: SocketAddr, options: &[&str], expected: &str) {
@@ -199,11 +219,41 @@ fn client_explains_unreachable_udp() {
     let address = fake_server(|mut stream| {
         let response = protocol::encode_response(Response::Accepted { token: 1 });
         // Holds the UDP port without ever confirming that a datagram arrived.
-        let _socket = std::net::UdpSocket::bind(stream.local_addr().unwrap()).unwrap();
+        let _socket = UdpSocket::bind(stream.local_addr().unwrap()).unwrap();
         stream.write_all(&response).unwrap();
         thread::sleep(Duration::from_secs(20));
     });
     assert_client_fails(address, &["--udp"], "firewall");
+}
+
+#[test]
+fn both_sides_explain_udp_dropped_on_the_way() {
+    let mut server = RunningServer::start_with_unread_log();
+    let relay = tcp_only_relay(server.address);
+    assert_client_fails(relay, &["--udp"], "is a firewall blocking the port?");
+    let log = server.next_log_line();
+    assert!(log.contains("timed out while waiting for the client's first datagram"), "{log}");
+}
+
+#[test]
+fn client_does_not_blame_a_firewall_when_the_server_leaves() {
+    let address = fake_server(|mut stream| {
+        stream.read_exact(&mut [0; protocol::REQUEST_LENGTH]).unwrap();
+        let response = protocol::encode_response(Response::Accepted { token: 1 });
+        stream.write_all(&response).unwrap();
+    });
+    assert_client_fails(address, &["--udp"], "closed the connection");
+}
+
+#[test]
+fn client_ends_quietly_when_its_reader_leaves() {
+    let server = RunningServer::start();
+    let mut client = client_command(server.address, &["--duration", "3"]).spawn().unwrap();
+    let mut first_line = String::new();
+    BufReader::new(client.stdout.take().unwrap()).read_line(&mut first_line).unwrap();
+    assert!(first_line.contains("TCP upload"));
+    let output = wait_for_exit(client);
+    assert_eq!((output.status.code(), stderr(&output).as_str()), (Some(0), ""));
 }
 
 #[test]

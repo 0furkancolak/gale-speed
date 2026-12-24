@@ -10,8 +10,10 @@
 Rust 1.97 ile derlenip denendi (daha eski sürümler denenmedi). Standart kütüphane dışında bağımlılık yoktur.
 
 ```sh
-cargo build --release
+cargo install --path .
 ```
+
+Bu komut `gale-speed`'i `~/.cargo/bin` dizinine kurar; dizin `PATH` içinde olmalıdır. Kurmadan denemek için `cargo build --release` sonrasında `./target/release/gale-speed` yolunu kullanabilirsiniz.
 
 Bir makinede sunucu açılır. Varsayılan adres `127.0.0.1` olduğu için başka makinelerden erişim ayrıca belirtilir:
 
