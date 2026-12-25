@@ -59,3 +59,10 @@ fn survives_tiny_terminals() {
         drawn(&running_state(), width, height);
     }
 }
+
+#[test]
+fn a_direction_without_data_has_no_scale() {
+    let screen = drawn(&running_state(), 100, 30);
+    assert_eq!(screen.matches(" 0 s ").count(), 1, "{screen}");
+    assert!(!screen.contains(" bit/s"), "{screen}");
+}

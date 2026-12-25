@@ -71,6 +71,10 @@ fn draw_speed(frame: &mut Frame, area: Rect, state: &State, direction: Direction
 
 fn draw_graph(frame: &mut Frame, area: Rect, state: &State, direction: Direction) {
     let history = &state.lane(direction).history;
+    if history.is_empty() {
+        // Axes without a measurement would show made-up values.
+        return frame.render_widget(Block::bordered(), area);
+    }
     let highest = history.iter().map(|(_, speed)| *speed).fold(1.0, f64::max) * HEADROOM;
     let seconds = history.last().map_or(1.0, |(second, _)| second.max(1.0));
     let data = Dataset::default()
