@@ -6,6 +6,7 @@ use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::time::Duration;
 
+pub use ping::PingOptions;
 pub use plan::{DirectionChoice, TestPlan};
 pub use target::Target;
 
@@ -13,6 +14,7 @@ use plan::PlanFlags;
 use target::TargetFlags;
 use values::{Arguments, parse_value, parse_within, required};
 
+mod ping;
 mod plan;
 mod target;
 #[cfg(test)]
@@ -35,6 +37,8 @@ pub enum Command {
     Version,
     Server(ServerOptions),
     Client(ClientOptions),
+    Ping(PingOptions),
+    PathMtu(Target),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -76,6 +80,8 @@ pub fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Command, Strin
         Some("--version" | "-V") => Ok(Command::Version),
         Some("server") => parse_server(remaining).map(Command::Server),
         Some("client") => parse_client(remaining).map(Command::Client),
+        Some("ping") => ping::parse(remaining).map(Command::Ping),
+        Some("mtu") => parse_target(remaining).map(Command::PathMtu),
         Some(other) => Err(format!("unknown command {other:?}")),
         None => Err("a command is required".to_owned()),
     }
@@ -123,6 +129,14 @@ fn parse_client(mut rest: Arguments) -> Result<ClientOptions, String> {
         }
     }
     Ok(ClientOptions { target: target.finish()?, plan: plan.finish(DEFAULT_DURATION_SECS)?, output })
+}
+
+fn parse_target(mut rest: Arguments) -> Result<Target, String> {
+    let mut target = TargetFlags::new();
+    while let Some(argument) = rest.next() {
+        target.accept(argument, &mut rest)?;
+    }
+    target.finish()
 }
 
 fn parse_seconds(name: &str, value: Option<String>, limits: RangeInclusive<u64>) -> Result<Duration, String> {

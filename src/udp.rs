@@ -84,7 +84,7 @@ fn bind(mut address: SocketAddr) -> io::Result<UdpSocket> {
     Ok(socket)
 }
 
-fn is_unreachable(error: &io::Error) -> bool {
+pub fn is_unreachable(error: &io::Error) -> bool {
     matches!(
         error.kind(),
         io::ErrorKind::ConnectionRefused | io::ErrorKind::HostUnreachable | io::ErrorKind::NetworkUnreachable

@@ -12,15 +12,17 @@ use crate::flow::Side;
 use crate::key::Key;
 use crate::latency::Pinger;
 use crate::progress::Progress;
-use crate::protocol::{self, Join, Message};
+use crate::protocol::{self, Join, Message, Purpose};
 use crate::report::{self, TestReport};
 use crate::screen;
 use crate::session::{self, Media};
 use crate::settings::{TestSettings, Transport, UdpSettings};
 use crate::tcp::DataStream;
 use crate::udp::{Ends, UdpChannel, connect_client_socket};
+pub use checks::{path_mtu, ping};
 use connect::{Admitted, connect_address};
 
+mod checks;
 mod connect;
 
 /// Longer than the server waits, so that normally the server decides and both sides report
@@ -65,8 +67,12 @@ fn run_for_json(options: &ClientOptions, output: &mut dyn Write) -> Result<()> {
     outcome.map(|_| ())
 }
 
+fn load_key(target: &Target) -> Result<Option<Key>> {
+    Key::load(target.key_file.as_deref()).map_err(Error::Key)
+}
+
 fn run_tests(options: &ClientOptions, display: &mut dyn Display) -> Result<Vec<TestReport>> {
-    let key = Key::load(options.target.key_file.as_deref()).map_err(Error::Key)?;
+    let key = load_key(&options.target)?;
     let tests = options.plan.direction.tests().iter();
     tests
         .map(|&traffic| run_test(&options.target, key.as_ref(), options.plan.settings(traffic), display))
@@ -80,7 +86,8 @@ fn run_test(
     display: &mut dyn Display,
 ) -> Result<TestReport> {
     let on_queued = &mut |position| display.show(Event::Queued(position));
-    let Admitted { stream, server, token } = connect::request_test(target, key, &settings, on_queued)?;
+    let Admitted { stream, server, token } =
+        connect::request(target, key, &Purpose::Test(settings), on_queued)?;
     display.show(Event::Started { settings, server })?;
 
     let mut control = Control::new(stream)?;

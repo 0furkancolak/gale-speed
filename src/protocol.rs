@@ -15,10 +15,12 @@ use crate::error::{Error, Result};
 use crate::settings::Direction;
 
 pub use message::{AbortReason, MESSAGE_LENGTH, Message, SenderStats, TcpReport, UdpReport};
+pub use purpose::Purpose;
 pub(crate) use request::decode_request;
 pub use request::{REQUEST_LENGTH, encode_request};
 
 mod message;
+mod purpose;
 mod request;
 #[cfg(test)]
 mod tests;

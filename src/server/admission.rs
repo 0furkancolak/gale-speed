@@ -9,14 +9,15 @@ use crate::connection::{expect_waiting_peer, read_message, send_message};
 use crate::error::{Error, Result};
 use crate::handshake::{Nonce, Transcript};
 use crate::key::Key;
-use crate::protocol::{self, Access, REQUEST_LENGTH, Rejection, Response};
+use crate::protocol::{self, Access, Purpose, REQUEST_LENGTH, Rejection, Response};
 use crate::random::nonce;
-use crate::settings::TestSettings;
 
 pub const HANDSHAKE_LIMIT: Duration = Duration::from_secs(5);
 /// Together with the streams of a running test this stays below the connection limit.
 const QUEUE_CAPACITY: usize = 16;
 const QUEUE_NOTICE_INTERVAL: Duration = Duration::from_secs(1);
+/// The previous client needs a moment to leave, which is not worth a notice.
+const FIRST_NOTICE_DELAY: Duration = Duration::from_millis(300);
 
 pub struct Admission {
     pub key: Option<Key>,
@@ -27,7 +28,7 @@ pub struct Admission {
 
 /// A client whose turn has come but that has not been told yet.
 pub struct Admitted<'a> {
-    pub settings: TestSettings,
+    pub purpose: Purpose,
     transcript: Transcript,
     key: Option<&'a Key>,
 }
@@ -35,15 +36,15 @@ pub struct Admitted<'a> {
 impl Admission {
     pub fn admit(&self, stream: &TcpStream) -> Result<(Turn, Admitted<'_>)> {
         let transcript = self.exchange_nonces(stream)?;
-        let settings = protocol::decode_request(&transcript.request)
+        let purpose = protocol::decode_request(&transcript.request)
             .ok()
-            .filter(|settings| settings.validate().is_ok())
+            .filter(Purpose::is_valid)
             .ok_or_else(|| reject(stream, Rejection::InvalidRequest))?;
-        if settings.total() > self.max_duration {
+        if purpose.time_limit() > self.max_duration && purpose != Purpose::PathMtu {
             return Err(reject(stream, Rejection::TooLong(self.max_duration.as_secs())));
         }
         let turn = self.wait_for_turn(stream)?;
-        Ok((turn, Admitted { settings, transcript, key: self.key.as_ref() }))
+        Ok((turn, Admitted { purpose, transcript, key: self.key.as_ref() }))
     }
 
     fn exchange_nonces(&self, stream: &TcpStream) -> Result<Transcript> {
@@ -71,7 +72,7 @@ impl Admission {
         let ticket: Ticket =
             TestQueue::join(&self.queue, QUEUE_CAPACITY).ok_or_else(|| reject(stream, Rejection::Busy))?;
         let deadline = Instant::now() + self.max_wait;
-        let mut next_notice = Instant::now();
+        let mut next_notice = Instant::now() + FIRST_NOTICE_DELAY;
         loop {
             if let Some(turn) = ticket.take_turn() {
                 return Ok(turn);

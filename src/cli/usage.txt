@@ -7,6 +7,9 @@ Usage:
                    [--time SECONDS] [--omit SECONDS] [--bytes AMOUNT]
                    [--parallel STREAMS] [--rate RATE] [--buffer BYTES]
                    [--udp [--payload BYTES]] [--plain | --json]
+  gale-speed ping HOST [--port PORT] [--key-file FILE] [--count PINGS]
+                   [--interval MILLISECONDS]
+  gale-speed mtu HOST [--port PORT] [--key-file FILE]
 
 Server options:
   --bind ADDRESS       address to listen on (default 127.0.0.1, all: 0.0.0.0)
@@ -32,6 +35,13 @@ Client options:
   --payload BYTES      UDP payload size, 64 to 8972 (default 1200)
   --plain              print lines instead of the live screen
   --json               print one JSON document at the end instead of text
+
+Checks without test data:
+  ping                 only the latency, over the TCP port of the server
+  --count PINGS        1 to 3000 (default 10)
+  --interval MILLISECONDS
+                       time between two pings, 10 to 10000 (default 200)
+  mtu                  largest packet that reaches the server in one piece
 
 Shared key:
   --key-file FILE      file with a key that only server and clients know. The file must

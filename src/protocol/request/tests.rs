@@ -30,7 +30,8 @@ fn request_survives_a_round_trip() {
         tcp_settings(TcpSettings::default()),
         tcp_settings(all_set),
     ] {
-        assert_eq!(decode_request(&encode_request(&settings)), Ok(settings));
+        let purpose = Purpose::Test(settings);
+        assert_eq!(decode_request(&encode_request(&purpose)), Ok(purpose));
     }
 }
 
@@ -39,8 +40,22 @@ fn unknown_codes_are_refused() {
     const KIND_OFFSET: usize = 0;
     const TRAFFIC_OFFSET: usize = 1;
     for offset in [KIND_OFFSET, TRAFFIC_OFFSET] {
-        let mut message = encode_request(&udp_settings());
+        let mut message = encode_request(&Purpose::Test(udp_settings()));
         message[offset] = 99;
         assert_eq!(decode_request(&message), Err(Malformed));
+    }
+}
+
+#[test]
+fn checks_survive_a_round_trip() {
+    for purpose in [Purpose::Latency { duration_secs: 300 }, Purpose::PathMtu] {
+        assert_eq!(decode_request(&encode_request(&purpose)), Ok(purpose));
+    }
+}
+
+#[test]
+fn a_latency_check_has_the_limits_of_a_test() {
+    for (duration_secs, is_valid) in [(0, false), (1, true), (300, true), (301, false)] {
+        assert_eq!(Purpose::Latency { duration_secs }.is_valid(), is_valid);
     }
 }

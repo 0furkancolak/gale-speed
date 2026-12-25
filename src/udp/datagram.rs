@@ -12,6 +12,11 @@ mod tests;
 const KIND_HELLO: u8 = 1;
 const KIND_DATA: u8 = 2;
 const KIND_WARMUP: u8 = 3;
+const KIND_PROBE: u8 = 4;
+const KIND_PROBE_REPLY: u8 = 5;
+
+/// Neither probes nor their replies belong to a stream.
+const NO_STREAM: u8 = 0;
 
 /// Far above what the rate and duration limits allow, and low enough for safe arithmetic.
 const SEQUENCE_LIMIT: u64 = 1 << 48;
@@ -29,11 +34,33 @@ pub enum Datagram {
     /// Load sent in the omitted seconds. It has the size of data but is not counted.
     Warmup,
     Data(Packet),
+    /// Asks whether a datagram of its size arrives.
+    Probe(u64),
+    ProbeReply(u64),
 }
 
 pub fn hello(token: u64, stream: u8) -> Vec<u8> {
     let mut bytes = token.to_be_bytes().to_vec();
     bytes.extend([KIND_HELLO, stream]);
+    bytes
+}
+
+/// Filled up to `payload` bytes.
+pub fn probe(token: u64, id: u64, payload: usize) -> Vec<u8> {
+    let mut bytes = numbered(token, KIND_PROBE, id);
+    bytes.resize(payload.max(bytes.len()), 0);
+    bytes
+}
+
+/// Never longer than the probe it answers.
+pub fn probe_reply(token: u64, id: u64) -> Vec<u8> {
+    numbered(token, KIND_PROBE_REPLY, id)
+}
+
+fn numbered(token: u64, kind: u8, id: u64) -> Vec<u8> {
+    let mut bytes = token.to_be_bytes().to_vec();
+    bytes.extend([kind, NO_STREAM]);
+    bytes.extend(id.to_be_bytes());
     bytes
 }
 
@@ -49,6 +76,8 @@ pub fn decode(bytes: &[u8], token: u64) -> Option<(u8, Datagram)> {
     let datagram = match kind {
         KIND_HELLO => Some(Datagram::Hello),
         KIND_WARMUP => Some(Datagram::Warmup),
+        KIND_PROBE => Some(Datagram::Probe(fields.u64().ok()?)),
+        KIND_PROBE_REPLY => Some(Datagram::ProbeReply(fields.u64().ok()?)),
         KIND_DATA => {
             let sequence = fields.u64().ok()?;
             let sent_at = Duration::from_micros(fields.u64().ok()?);

@@ -161,7 +161,7 @@ fn latency_lines(report: &TestReport) -> Vec<String> {
     lines
 }
 
-fn latency_line(label: &str, latency: Option<LatencySummary>) -> String {
+pub fn latency_line(label: &str, latency: Option<LatencySummary>) -> String {
     let Some(latency) = latency else {
         return format!("  {label:<19} no answer in time");
     };

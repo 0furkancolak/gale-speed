@@ -129,6 +129,13 @@ fn broken_command_lines_are_refused() {
         "client host --omit -1",
         "client host --json yes",
         "client host --payload 100",
+        "ping",
+        "ping host --count 0",
+        "ping host --interval 5",
+        "ping host --count 3000 --interval 1000",
+        "ping host --udp",
+        "mtu",
+        "mtu host --time 5",
         "client host --udp --rate 1",
         "client host --udp --rate K",
         "client host --udp --rate 1.5M",
@@ -152,4 +159,15 @@ fn fractional_rate_is_refused_with_a_usable_example() {
     let message = parse_line("client host --udp --rate 1.5M").unwrap_err();
     assert!(message.contains("whole number") && message.contains("1500K"), "{message}");
     assert!(parse_line("client host --udp --rate 1500K").is_ok());
+}
+
+#[test]
+fn checks_read_their_options() {
+    let Ok(Command::Ping(options)) = parse_line("ping host --count 7 --interval 150 --port 9") else {
+        panic!("not understood");
+    };
+    assert_eq!((options.count, options.interval), (7, Duration::from_millis(150)));
+    assert_eq!((options.target.port, options.duration_secs()), (9, 2));
+    let target = Target { host: "host".to_owned(), port: DEFAULT_PORT, key_file: Some("k".into()) };
+    assert_eq!(parse_line("mtu host --key-file k"), Ok(Command::PathMtu(target)));
 }

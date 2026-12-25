@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use crate::connection::Control;
+use crate::connection::{Control, sleep_towards};
 use crate::error::{Error, Result};
 use crate::protocol::Message;
 
@@ -14,6 +14,8 @@ const IDLE_SAMPLES: usize = 20;
 /// A slow line gets fewer idle samples instead of a long wait.
 const IDLE_LIMIT: Duration = Duration::from_secs(2);
 const LOADED_INTERVAL: Duration = Duration::from_millis(100);
+/// Shorter than the time a server grants beyond the agreed one.
+const PONG_LIMIT: Duration = Duration::from_secs(4);
 const PERCENTILE: usize = 95;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +69,39 @@ impl Pinger {
             }
         }
         Ok(())
+    }
+
+    /// Sends `count` pings at a steady pace and tells the number and the time of each one.
+    /// A ping never overtakes another, so a slow answer delays the next one.
+    pub fn measure_steadily(
+        &mut self,
+        control: &mut Control,
+        count: u16,
+        interval: Duration,
+        on_round_trip: &mut dyn FnMut(u16, Duration) -> Result<()>,
+    ) -> Result<()> {
+        let start = Instant::now();
+        for number in 0..count {
+            let due = start + interval * u32::from(number);
+            while Instant::now() < due {
+                sleep_towards(due);
+            }
+            self.ping(control, Phase::Idle)?;
+            on_round_trip(number + 1, self.await_pong(control)?)?;
+        }
+        Ok(())
+    }
+
+    fn await_pong(&mut self, control: &mut Control) -> Result<Duration> {
+        let deadline = Instant::now() + PONG_LIMIT;
+        while Instant::now() < deadline {
+            match control.poll()? {
+                Some(Message::Pong(id)) => return self.record_pong(id, Instant::now()),
+                Some(_) => return Err(Error::InvalidMessage("expected a pong")),
+                None => {}
+            }
+        }
+        Err(Error::Timeout("waiting for the answer to a ping"))
     }
 
     /// Under load pings leave on schedule, whether or not earlier ones were answered.

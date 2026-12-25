@@ -47,3 +47,12 @@ fn absurd_sequence_number_is_ignored() {
     let mut writer = DatagramWriter::new(TOKEN, STREAM, 64);
     assert_eq!(decode(writer.data(u64::MAX, Duration::ZERO), TOKEN), None);
 }
+
+#[test]
+fn probes_have_the_wanted_size_and_short_answers() {
+    let (sent, answer) = (probe(TOKEN, 5, 1472), probe_reply(TOKEN, 5));
+    assert_eq!(sent.len(), 1472);
+    assert!(answer.len() < 64);
+    assert_eq!(decode(&sent, TOKEN), Some((NO_STREAM, Datagram::Probe(5))));
+    assert_eq!(decode(&answer, TOKEN), Some((NO_STREAM, Datagram::ProbeReply(5))));
+}

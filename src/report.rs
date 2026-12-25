@@ -14,7 +14,7 @@ mod text;
 
 pub use assessment::assessment_lines;
 pub use json::{failure, success};
-pub use text::{heading, interval_line, queue_line, summary};
+pub use text::{heading, interval_line, latency_line, queue_line, summary};
 
 pub struct TestReport {
     pub settings: TestSettings,

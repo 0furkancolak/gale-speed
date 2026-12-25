@@ -13,7 +13,7 @@ use crate::flow::Side;
 use crate::format;
 use crate::key::Key;
 use crate::latency::Pinger;
-use crate::protocol::{self, AbortReason, Message, OPENING_LENGTH, Opening, Rejection};
+use crate::protocol::{self, AbortReason, Message, OPENING_LENGTH, Opening, Purpose, Rejection};
 use crate::random::session_token;
 use crate::session::results::{Results, total_tcp, total_udp};
 use crate::session::{self, Media};
@@ -26,6 +26,7 @@ use log::Log;
 use slot::{SlotGuard, Slots};
 
 mod admission;
+mod checks;
 mod joins;
 mod log;
 mod queue;
@@ -105,7 +106,11 @@ fn handle_connection(stream: TcpStream, slot: SlotGuard, shared: &Shared) -> Res
         }
         Opening::Test => {
             let (turn, admitted) = shared.admission.admit(&stream)?;
-            let outcome = serve_test(stream, &admitted, &shared.join_desk);
+            let outcome = match &admitted.purpose {
+                Purpose::Test(settings) => serve_test(stream, &admitted, settings, &shared.join_desk),
+                Purpose::Latency { .. } => checks::serve_latency(stream, &admitted),
+                Purpose::PathMtu => checks::serve_path_mtu(stream, &admitted),
+            };
             drop(turn);
             outcome.map(Some)
         }
@@ -118,8 +123,12 @@ fn read_opening(stream: &TcpStream) -> Result<Opening> {
     protocol::decode_opening(&opening).map_err(|rejection| reject(stream, rejection))
 }
 
-fn serve_test(stream: TcpStream, admitted: &Admitted, join_desk: &Arc<JoinDesk>) -> Result<String> {
-    let settings = &admitted.settings;
+fn serve_test(
+    stream: TcpStream,
+    admitted: &Admitted,
+    settings: &TestSettings,
+    join_desk: &Arc<JoinDesk>,
+) -> Result<String> {
     let token = session_token();
     let udp_channel = match settings.transport {
         Transport::Tcp(_) => None,
@@ -149,7 +158,7 @@ fn run_test(
     udp_channel: Option<UdpChannel>,
     booking: Booking,
 ) -> Result<Results> {
-    answer_idle_pings(control)?;
+    answer_pings(control, Message::Prepare, Instant::now() + IDLE_PHASE_LIMIT)?;
     let mut stream_slots = Vec::new();
     let media = match udp_channel {
         Some(mut channel) => {
@@ -177,13 +186,12 @@ fn run_test(
     results
 }
 
-/// Serves the idle latency measurement until the client moves on.
-fn answer_idle_pings(control: &mut Control) -> Result<()> {
-    let deadline = Instant::now() + IDLE_PHASE_LIMIT;
+/// Serves a latency measurement on the idle line until the client sends `end`.
+fn answer_pings(control: &mut Control, end: Message, deadline: Instant) -> Result<()> {
     while Instant::now() < deadline {
         match control.poll()? {
             Some(Message::Ping(id)) => control.send(&Message::Pong(id))?,
-            Some(Message::Prepare) => return Ok(()),
+            Some(message) if message == end => return Ok(()),
             Some(_) => return Err(Error::InvalidMessage("not expected before the test starts")),
             None => {}
         }

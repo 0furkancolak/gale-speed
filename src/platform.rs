@@ -1,14 +1,58 @@
 //! Operating system differences.
 
 use std::io;
+use std::net::UdpSocket;
 
 #[cfg(target_os = "linux")]
-const ENOBUFS: i32 = 105;
+mod errors {
+    pub const ENOBUFS: i32 = 105;
+    pub const EMSGSIZE: i32 = 90;
+}
 #[cfg(not(target_os = "linux"))]
-const ENOBUFS: i32 = 55;
+mod errors {
+    pub const ENOBUFS: i32 = 55;
+    pub const EMSGSIZE: i32 = 40;
+}
 
 /// macOS fails a UDP send with `ENOBUFS` when the interface queue is full, where Linux
 /// usually blocks. The standard library has no `ErrorKind` for it.
 pub fn is_send_queue_full(error: &io::Error) -> bool {
-    error.raw_os_error() == Some(ENOBUFS)
+    error.raw_os_error() == Some(errors::ENOBUFS)
+}
+
+/// The datagram does not fit the interface or a known limit of the path.
+pub fn is_too_long(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(errors::EMSGSIZE)
+}
+
+/// Makes the network drop datagrams that are too large instead of splitting them.
+///
+/// "Probe" also makes Linux ignore what it believes to know about the path already.
+#[cfg(target_os = "linux")]
+pub fn forbid_fragments(socket: &UdpSocket) -> io::Result<()> {
+    use rustix::net::sockopt::{
+        Ipv4PathMtuDiscovery, Ipv6PathMtuDiscovery, set_ip_mtu_discover, set_ipv6_mtu_discover,
+    };
+    if socket.local_addr()?.is_ipv4() {
+        set_ip_mtu_discover(socket, Ipv4PathMtuDiscovery::PROBE)?;
+    } else {
+        set_ipv6_mtu_discover(socket, Ipv6PathMtuDiscovery::PROBE)?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub fn forbid_fragments(socket: &UdpSocket) -> io::Result<()> {
+    use nix::sys::socket::{setsockopt, sockopt};
+    if socket.local_addr()?.is_ipv4() {
+        setsockopt(socket, sockopt::IpDontFrag, &true)?;
+    } else {
+        setsockopt(socket, sockopt::Ipv6DontFrag, &true)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn forbid_fragments(_: &UdpSocket) -> io::Result<()> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "not available on this system"))
 }

@@ -11,9 +11,8 @@ use crate::connection::{prepare, read_message, send_message};
 use crate::error::{Error, Result};
 use crate::handshake::{Nonce, Transcript};
 use crate::key::Key;
-use crate::protocol::{self, Access, RESPONSE_LENGTH, Response};
+use crate::protocol::{self, Access, Purpose, RESPONSE_LENGTH, Response};
 use crate::random::nonce;
-use crate::settings::TestSettings;
 use crate::tcp::set_buffers;
 
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
@@ -28,10 +27,10 @@ pub struct Admitted {
     pub token: u64,
 }
 
-pub fn request_test(
+pub fn request(
     target: &Target,
     key: Option<&Key>,
-    settings: &TestSettings,
+    purpose: &Purpose,
     on_queued: &mut dyn FnMut(u64) -> Result<()>,
 ) -> Result<Admitted> {
     let stream = connect(&target.host, target.port)?;
@@ -39,7 +38,7 @@ pub fn request_test(
     send_message(&stream, &protocol::encode_test_opening())?;
     let server_nonce = read_welcome(&stream, key)?;
     let transcript =
-        Transcript { server_nonce, client_nonce: nonce()?, request: protocol::encode_request(settings) };
+        Transcript { server_nonce, client_nonce: nonce()?, request: protocol::encode_request(purpose) };
     send_request(&stream, &transcript, key)?;
     let token = await_turn(&stream, on_queued)?;
     let proof = read_message(&stream, Instant::now() + HANDSHAKE_LIMIT, ANSWER_STEP)?;

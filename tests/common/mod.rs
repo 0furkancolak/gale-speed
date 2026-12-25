@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use gale_speed::connection::Control;
 use gale_speed::key::{KEY_VARIABLE, PROOF_LENGTH};
 use gale_speed::protocol::{
-    self, Access, Join, Message, NONCE_LENGTH, OPENING_LENGTH, REQUEST_LENGTH, RESPONSE_LENGTH, Response,
+    self, Access, Join, Message, NONCE_LENGTH, OPENING_LENGTH, Purpose, REQUEST_LENGTH, RESPONSE_LENGTH,
+    Response,
 };
 use gale_speed::settings::{Direction, TcpSettings, TestSettings, Traffic, Transport, UdpSettings};
 use gale_speed::udp::datagram::hello;
@@ -142,6 +143,13 @@ pub fn client_command(server: SocketAddr, options: &[&str]) -> Command {
     command
 }
 
+/// Runs any command to its end.
+pub fn run_program(arguments: &[&str]) -> Output {
+    let mut command = Command::new(PROGRAM);
+    command.env_remove(KEY_VARIABLE).args(arguments).stdout(Stdio::piped()).stderr(Stdio::piped());
+    wait_for_exit(command.spawn().unwrap())
+}
+
 /// Runs a client to its end and fails the test instead of hanging when it never ends.
 pub fn run_client(server: SocketAddr, options: &[&str]) -> Output {
     wait_for_exit(client_command(server, options).spawn().unwrap())
@@ -199,7 +207,7 @@ pub fn request_with_proof(
     stream.write_all(&protocol::encode_test_opening()).unwrap();
     assert!(matches!(read_response(stream), Response::Welcome(_)));
     read_array::<NONCE_LENGTH>(stream);
-    let request = protocol::encode_request(settings);
+    let request = protocol::encode_request(&Purpose::Test(*settings));
     stream.write_all(&[&request[..], &[0; NONCE_LENGTH], &proof].concat()).unwrap();
     let response = read_response(stream);
     if let Response::Accepted { .. } = response {

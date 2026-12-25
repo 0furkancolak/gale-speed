@@ -32,6 +32,8 @@ fn execute(command: Command) -> Result<()> {
         Command::Version => writeln!(output, "{}", cli::VERSION).map_err(Error::Output),
         Command::Server(options) => server::run(&options, &mut output),
         Command::Client(options) => ignore_closed_reader(client::run(&options, &mut output)),
+        Command::Ping(options) => ignore_closed_reader(client::ping(&options, &mut output)),
+        Command::PathMtu(target) => ignore_closed_reader(client::path_mtu(&target, &mut output)),
     }
 }
 
