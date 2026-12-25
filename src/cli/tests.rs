@@ -136,6 +136,14 @@ fn broken_command_lines_are_refused() {
         "ping host --udp",
         "mtu",
         "mtu host --time 5",
+        "server --discovery-port 5000",
+        "discover host",
+        "discover --address nowhere",
+        "discover --timeout 0",
+        "discover --discovery-port 0",
+        "completions",
+        "completions tcsh",
+        "completions bash zsh",
         "monitor host",
         "monitor --csv file",
         "monitor host --csv file --every 0",
@@ -195,4 +203,15 @@ fn record_commands_read_their_options() {
     assert_eq!(parse_line("compare 1 b.json"), Ok(Command::Compare(chosen)));
     assert_eq!(parse_client_line("client host").storage, Storage::Discard);
     assert_eq!(parse_client_line("client host --save").storage, Storage::Save);
+}
+
+#[test]
+fn a_server_is_only_discoverable_on_request() {
+    let port_of = |line: &str| match parse_line(line) {
+        Ok(Command::Server(options)) => options.discovery_port,
+        other => panic!("expected server options, got {other:?}"),
+    };
+    assert_eq!(port_of("server"), None);
+    assert_eq!(port_of("server --discoverable"), Some(DEFAULT_DISCOVERY_PORT));
+    assert_eq!(port_of("server --discovery-port 0 --discoverable"), Some(0));
 }

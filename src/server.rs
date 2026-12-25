@@ -1,19 +1,20 @@
 //! Accepts clients and runs one test at a time.
 
 use std::io::{self, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::cli::ServerOptions;
 use crate::connection::{Control, prepare, read_message};
+use crate::discovery;
 use crate::error::{Error, Result};
 use crate::flow::Side;
 use crate::format;
 use crate::key::Key;
 use crate::latency::Pinger;
-use crate::protocol::{self, AbortReason, Message, OPENING_LENGTH, Opening, Purpose, Rejection};
+use crate::protocol::{self, AbortReason, Access, Message, OPENING_LENGTH, Opening, Purpose, Rejection};
 use crate::random::session_token;
 use crate::session::results::{Results, total_tcp, total_udp};
 use crate::session::{self, Media};
@@ -42,6 +43,10 @@ pub fn run(options: &ServerOptions, output: &mut dyn Write) -> Result<()> {
     let listener = TcpListener::bind((options.bind, options.port)).map_err(Error::Listen)?;
     let address = listener.local_addr().map_err(Error::Listen)?;
     writeln!(output, "Listening on {address}").map_err(Error::Output)?;
+    if let Some(port) = options.discovery_port {
+        let address = start_discovery(options, port, address.port(), access_for(key.as_ref()))?;
+        writeln!(output, "Discoverable on {address}").map_err(Error::Output)?;
+    }
     let shared = Shared {
         connection_slots: Arc::new(Slots::new(MAX_CONNECTIONS)),
         admission: Arc::new(Admission {
@@ -54,6 +59,19 @@ pub fn run(options: &ServerOptions, output: &mut dyn Write) -> Result<()> {
         log: Log::start(io::stderr()).map_err(Error::Listen)?,
     };
     accept_forever(&listener, &shared)
+}
+
+fn start_discovery(options: &ServerOptions, port: u16, test_port: u16, access: Access) -> Result<SocketAddr> {
+    let own_address = discovery::listening_address(options.bind)?;
+    let socket = UdpSocket::bind((own_address, port)).map_err(Error::Listen)?;
+    let address = socket.local_addr().map_err(Error::Listen)?;
+    let announcement = discovery::announcement(test_port, access);
+    discovery::start_answering(socket, announcement).map_err(Error::Listen)?;
+    Ok(address)
+}
+
+fn access_for(key: Option<&Key>) -> Access {
+    if key.is_some() { Access::KeyRequired } else { Access::Open }
 }
 
 /// What all connections share.

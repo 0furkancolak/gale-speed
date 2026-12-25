@@ -39,6 +39,10 @@ pub enum Error {
     OpenServer,
     /// The server asks for a key but does not know it itself.
     UnprovenServer,
+    /// Broadcasts cannot reach the chosen address.
+    NotDiscoverable,
+    /// No server answered the broadcast.
+    NothingFound,
     /// The operating system gave no random numbers.
     Randomness,
     File {
@@ -71,6 +75,12 @@ impl fmt::Display for Error {
             Self::Key(problem) => write!(f, "cannot use the key: {problem}"),
             Self::OpenServer => f.write_str("a key was given, but this server does not ask for one"),
             Self::UnprovenServer => f.write_str("the server could not prove that it knows the key"),
+            Self::NotDiscoverable => {
+                f.write_str("--discoverable needs --bind 0.0.0.0 or ::, or an IPv4 loopback address")
+            }
+            Self::NothingFound => {
+                f.write_str("no server answered (it must run with --discoverable, in the same network)")
+            }
             Self::Randomness => f.write_str("the operating system gave no random numbers"),
             Self::Listen(source) => write!(f, "cannot listen: {source}"),
             Self::File { path, source } => write!(f, "{}: {source}", path.display()),

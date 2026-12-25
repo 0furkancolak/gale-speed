@@ -3,7 +3,9 @@
 pub mod assessment;
 pub mod cli;
 pub mod client;
+pub mod completions;
 pub mod connection;
+pub mod discovery;
 pub mod display;
 pub mod error;
 pub mod flow;

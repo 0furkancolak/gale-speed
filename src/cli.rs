@@ -6,15 +6,18 @@ use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::time::Duration;
 
+pub use discover::DiscoverOptions;
 pub use ping::PingOptions;
 pub use plan::{DirectionChoice, TestPlan};
 pub use records::{Comparison, HistoryOptions, MonitorOptions};
 pub use target::Target;
 
+use discover::DEFAULT_DISCOVERY_PORT;
 use plan::PlanFlags;
 use target::TargetFlags;
 use values::{Arguments, parse_value, parse_within, required};
 
+mod discover;
 mod ping;
 mod plan;
 mod records;
@@ -41,6 +44,8 @@ pub enum Command {
     Client(ClientOptions),
     Ping(PingOptions),
     PathMtu(Target),
+    Discover(DiscoverOptions),
+    Completions(Shell),
     Monitor(MonitorOptions),
     History(HistoryOptions),
     Compare(Comparison),
@@ -55,6 +60,15 @@ pub struct ServerOptions {
     pub max_wait: Duration,
     /// Longest test, with omitted time, that a client may ask for.
     pub max_duration: Duration,
+    /// Where to answer `discover`. Nobody is answered without it.
+    pub discovery_port: Option<u16>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shell {
+    Bash,
+    Zsh,
+    Fish,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +111,8 @@ pub fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Command, Strin
         Some("monitor") => records::parse_monitor(remaining).map(Command::Monitor),
         Some("history") => records::parse_history(remaining).map(Command::History),
         Some("compare") => records::parse_comparison(remaining).map(Command::Compare),
+        Some("discover") => discover::parse(remaining).map(Command::Discover),
+        Some("completions") => parse_shell(remaining).map(Command::Completions),
         Some("mtu") => parse_target(remaining).map(Command::PathMtu),
         Some(other) => Err(format!("unknown command {other:?}")),
         None => Err("a command is required".to_owned()),
@@ -111,17 +127,22 @@ impl Default for ServerOptions {
             key_file: None,
             max_wait: Duration::from_secs(DEFAULT_MAX_WAIT_SECS),
             max_duration: Duration::from_secs(LONGEST_TEST_SECS),
+            discovery_port: None,
         }
     }
 }
 
 fn parse_server(mut rest: Arguments) -> Result<ServerOptions, String> {
     let mut options = ServerOptions::default();
+    let mut discovery_port = None;
+    let mut is_discoverable = false;
     while let Some(name) = rest.next() {
         match name.as_str() {
             "--bind" => options.bind = parse_value(&name, rest.next())?,
             "--port" => options.port = parse_value(&name, rest.next())?,
             "--key-file" => options.key_file = Some(required(&name, rest.next())?.into()),
+            "--discoverable" => is_discoverable = true,
+            "--discovery-port" => discovery_port = Some(parse_value(&name, rest.next())?),
             "--max-wait" => options.max_wait = parse_seconds(&name, rest.next(), MAX_WAIT_LIMITS_SECS)?,
             "--max-duration" => {
                 options.max_duration = parse_seconds(&name, rest.next(), 1..=LONGEST_TEST_SECS)?;
@@ -129,6 +150,10 @@ fn parse_server(mut rest: Arguments) -> Result<ServerOptions, String> {
             _ => return Err(format!("unknown server option {name:?}")),
         }
     }
+    if discovery_port.is_some() && !is_discoverable {
+        return Err("--discovery-port needs --discoverable".to_owned());
+    }
+    options.discovery_port = is_discoverable.then(|| discovery_port.unwrap_or(DEFAULT_DISCOVERY_PORT));
     Ok(options)
 }
 
@@ -155,6 +180,15 @@ fn parse_target(mut rest: Arguments) -> Result<Target, String> {
         target.accept(argument, &mut rest)?;
     }
     target.finish()
+}
+
+fn parse_shell(mut rest: Arguments) -> Result<Shell, String> {
+    match (rest.next().as_deref(), rest.next()) {
+        (Some("bash"), None) => Ok(Shell::Bash),
+        (Some("zsh"), None) => Ok(Shell::Zsh),
+        (Some("fish"), None) => Ok(Shell::Fish),
+        _ => Err("completions needs one of bash, zsh and fish".to_owned()),
+    }
 }
 
 fn parse_seconds(name: &str, value: Option<String>, limits: RangeInclusive<u64>) -> Result<Duration, String> {

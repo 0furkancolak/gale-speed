@@ -9,7 +9,7 @@ use crate::connection::{expect_waiting_peer, read_message, send_message};
 use crate::error::{Error, Result};
 use crate::handshake::{Nonce, Transcript};
 use crate::key::Key;
-use crate::protocol::{self, Access, Purpose, REQUEST_LENGTH, Rejection, Response};
+use crate::protocol::{self, Purpose, REQUEST_LENGTH, Rejection, Response};
 use crate::random::nonce;
 
 pub const HANDSHAKE_LIMIT: Duration = Duration::from_secs(5);
@@ -48,7 +48,7 @@ impl Admission {
     }
 
     fn exchange_nonces(&self, stream: &TcpStream) -> Result<Transcript> {
-        let access = if self.key.is_some() { Access::KeyRequired } else { Access::Open };
+        let access = super::access_for(self.key.as_ref());
         let server_nonce = nonce()?;
         let mut greeting = protocol::encode_response(Response::Welcome(access));
         greeting.extend(server_nonce);

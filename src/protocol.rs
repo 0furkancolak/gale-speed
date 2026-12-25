@@ -26,7 +26,7 @@ mod request;
 mod tests;
 
 const MAGIC: [u8; 4] = *b"GALE";
-const VERSION: u8 = 3;
+pub const VERSION: u8 = 3;
 
 /// All versions use the same lengths here, so programs of any two versions read a whole
 /// opening from each other and can answer that the versions differ.

@@ -2,6 +2,7 @@ Usage:
   gale-speed --version
   gale-speed server [--bind ADDRESS] [--port PORT] [--key-file FILE]
                    [--max-wait SECONDS] [--max-duration SECONDS]
+                   [--discoverable [--discovery-port PORT]]
   gale-speed client HOST [--port PORT] [--key-file FILE]
                    [--direction each|upload|download|both]
                    [--time SECONDS] [--omit SECONDS] [--bytes AMOUNT]
@@ -15,6 +16,8 @@ Usage:
                    [client options without --plain, --json and --save]
   gale-speed history [--limit RESULTS]
   gale-speed compare [BEFORE AFTER]
+  gale-speed discover [--address ADDRESS] [--discovery-port PORT] [--timeout SECONDS]
+  gale-speed completions bash|zsh|fish
 
 Server options:
   --bind ADDRESS       address to listen on (default 127.0.0.1, all: 0.0.0.0)
@@ -22,6 +25,9 @@ Server options:
   --max-wait SECONDS   how long a client may wait in the queue, 0 to 3600 (default 60)
   --max-duration SECONDS
                        longest test a client may ask for, 1 to 360 (default 360)
+  --discoverable       answer the discover command. Needs --bind 0.0.0.0 or ::
+  --discovery-port PORT
+                       UDP port for that (default 5211)
 
 Client options:
   --port PORT          port of the server (default 5210)
@@ -59,6 +65,11 @@ Records:
   --every SECONDS      from the start of one round to the next, 1 to 86400 (default 300)
   --count ROUNDS       stop after this many rounds (default: until Ctrl-C)
   GALE_SPEED_DATA_DIR  variable that changes where results are kept
+
+Finding servers:
+  discover             ask the local IPv4 network with a broadcast which servers run
+  --address ADDRESS    ask here instead (default 255.255.255.255)
+  --timeout SECONDS    how long to wait for answers, 1 to 30 (default 2)
 
 Shared key:
   --key-file FILE      file with a key that only server and clients know. The file must
