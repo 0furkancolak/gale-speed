@@ -401,3 +401,22 @@ fn wrong_arguments_exit_with_the_usage_code() {
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains("duration") && stderr(&output).contains("Usage:"));
 }
+
+#[test]
+fn an_empty_host_is_a_usage_error() {
+    let output = common::run_program(&["ping", ""]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("a host is required"), "{}", stderr(&output));
+}
+
+#[test]
+fn help_for_a_reader_that_has_left_is_no_failure() {
+    for argument in ["--help", "--version", "completions"] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_gale-speed"));
+        command.arg(argument).args((argument == "completions").then_some("bash"));
+        let output = command.stdout(writer).output().unwrap();
+        common::assert_success(&output);
+    }
+}

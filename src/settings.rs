@@ -10,8 +10,10 @@ mod tests;
 pub const DURATION_LIMITS_SECS: RangeInclusive<u16> = 1..=300;
 pub const OMIT_LIMITS_SECS: RangeInclusive<u8> = 0..=60;
 pub const PARALLEL_LIMITS: RangeInclusive<u8> = 1..=16;
-/// Applies to a test of a fixed amount, from one byte to a terabyte.
-pub const AMOUNT_LIMITS_BYTES: RangeInclusive<u64> = 1..=1_000_000_000_000;
+/// Each stream's share of a fixed amount. The first chunk of a stream only starts the clock, so
+/// a smaller share would leave nothing to calculate a speed from.
+pub const LEAST_STREAM_AMOUNT_BYTES: u64 = 1_000_000;
+pub const MOST_AMOUNT_BYTES: u64 = 1_000_000_000_000;
 pub const BUFFER_LIMITS_BYTES: RangeInclusive<u32> = 4096..=67_108_864;
 pub const RATE_LIMITS_BPS: RangeInclusive<u64> = 10_000..=10_000_000_000;
 /// The upper bound is the largest payload of a 9000 byte jumbo frame.
@@ -107,7 +109,7 @@ impl TestSettings {
             Transport::Tcp(tcp) if tcp.amount_bytes.is_some() && self.omit_secs > 0 => {
                 Err("a fixed amount cannot be combined with omitted time")
             }
-            Transport::Tcp(tcp) => tcp.validate(),
+            Transport::Tcp(tcp) => tcp.validate(self.parallel),
             Transport::Udp(udp) => udp.validate(),
         }
     }
@@ -123,15 +125,16 @@ impl Transport {
 }
 
 impl TcpSettings {
-    fn validate(&self) -> Result<(), &'static str> {
+    fn validate(&self, streams: u8) -> Result<(), &'static str> {
         if self.rate_bps.is_some_and(|rate| !RATE_LIMITS_BPS.contains(&rate)) {
             return Err(RATE_VIOLATION);
         }
         if self.buffer_bytes.is_some_and(|size| !BUFFER_LIMITS_BYTES.contains(&size)) {
             return Err("buffer must be between 4K and 64M (4096 to 67108864 bytes)");
         }
-        if self.amount_bytes.is_some_and(|amount| !AMOUNT_LIMITS_BYTES.contains(&amount)) {
-            return Err("amount must be between 1 byte and 1000G bytes");
+        let amount_limits = LEAST_STREAM_AMOUNT_BYTES * u64::from(streams)..=MOST_AMOUNT_BYTES;
+        if self.amount_bytes.is_some_and(|amount| !amount_limits.contains(&amount)) {
+            return Err("amount must be at least 1M bytes per stream and at most 1000G bytes");
         }
         Ok(())
     }

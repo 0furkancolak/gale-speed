@@ -35,7 +35,8 @@ Client options:
                        upload, download: only this one
                        both: upload and download at the same time
   --time SECONDS       measured time of each test, 1 to 300 (default 10). Also --duration
-  --bytes AMOUNT       end once this much has arrived per direction, such as 500M, 2G.
+  --bytes AMOUNT       end once this much has arrived per direction, such as 500M, 2G,
+                       but at least 1M per stream.
                        --time is then the limit (default 300). TCP only
   --omit SECONDS       extra time before it that is not counted, 0 to 60 (default 0)
   --parallel STREAMS   streams per direction, 1 to 16 (default 1)

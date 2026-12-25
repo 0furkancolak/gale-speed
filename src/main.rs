@@ -2,17 +2,21 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use gale_speed::cli::{self, Command};
+use gale_speed::display::print_line;
 use gale_speed::error::{Error, Result};
 use gale_speed::{client, completions, discovery, history, monitor, server};
 
 const RUNTIME_FAILURE: u8 = 1;
 const USAGE_FAILURE: u8 = 2;
+const USAGE_HINT: &str =
+    "Usage: gale-speed COMMAND [OPTIONS]\n`gale-speed --help` explains all commands and options.";
 
 fn main() -> ExitCode {
     let command = match cli::parse(std::env::args_os().skip(1)) {
         Ok(command) => command,
         Err(message) => {
-            print_error(&format!("{message}\n\n{}", cli::USAGE));
+            // The whole help would push the error off the screen.
+            print_error(&format!("{message}\n\n{USAGE_HINT}"));
             return ExitCode::from(USAGE_FAILURE);
         }
     };
@@ -27,21 +31,20 @@ fn main() -> ExitCode {
 
 fn execute(command: Command) -> Result<()> {
     let mut output = io::stdout();
-    match command {
-        Command::Help => writeln!(output, "{}", cli::USAGE).map_err(Error::Output),
-        Command::Version => writeln!(output, "{}", cli::VERSION).map_err(Error::Output),
-        Command::Server(options) => server::run(&options, &mut output),
-        Command::Client(options) => ignore_closed_reader(client::run(&options, &mut output)),
-        Command::Monitor(options) => ignore_closed_reader(monitor::run(&options, &mut output)),
-        Command::History(options) => ignore_closed_reader(history::list(&options, &mut output)),
-        Command::Compare(comparison) => ignore_closed_reader(history::compare(&comparison, &mut output)),
-        Command::Discover(options) => ignore_closed_reader(discovery::run(&options, &mut output)),
-        Command::Completions(shell) => {
-            writeln!(output, "{}", completions::script(shell)).map_err(Error::Output)
-        }
-        Command::Ping(options) => ignore_closed_reader(client::ping(&options, &mut output)),
-        Command::PathMtu(target) => ignore_closed_reader(client::path_mtu(&target, &mut output)),
-    }
+    ignore_closed_reader(match command {
+        // A server that cannot tell its address is of no use, so there it is a failure.
+        Command::Server(options) => return server::run(&options, &mut output),
+        Command::Help => print_line(&mut output, cli::USAGE),
+        Command::Version => print_line(&mut output, cli::VERSION),
+        Command::Client(options) => client::run(&options, &mut output),
+        Command::Monitor(options) => monitor::run(&options, &mut output),
+        Command::History(options) => history::list(&options, &mut output),
+        Command::Compare(comparison) => history::compare(&comparison, &mut output),
+        Command::Discover(options) => discovery::run(&options, &mut output),
+        Command::Completions(shell) => print_line(&mut output, &completions::script(shell)),
+        Command::Ping(options) => client::ping(&options, &mut output),
+        Command::PathMtu(target) => client::path_mtu(&target, &mut output),
+    })
 }
 
 /// `gale-speed client ... | head` closes the pipe once it has seen enough, which is no failure.

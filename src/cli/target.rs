@@ -40,7 +40,7 @@ impl TargetFlags {
         if self.port == 0 {
             return Err("--port must not be 0 for a client".to_owned());
         }
-        let host = self.host.ok_or("a host is required")?;
+        let host = self.host.filter(|host| !host.is_empty()).ok_or("a host is required")?;
         Ok(Target { host, port: self.port, key_file: self.key_file })
     }
 }
