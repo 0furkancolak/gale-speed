@@ -163,7 +163,7 @@ Hiçbir sonuç istenmeden saklanmaz. Saklananlar Linux'ta `~/.local/share/gale-s
 ### Kabuk tamamlama
 
 ```sh
-source <(gale-speed completions bash)   # ~/.bashrc
+eval "$(gale-speed completions bash)"   # ~/.bashrc, macOS'taki bash 3.2 ile de çalışır
 source <(gale-speed completions zsh)    # ~/.zshrc, compinit'ten sonra
 gale-speed completions fish > ~/.config/fish/completions/gale-speed.fish
 ```
@@ -207,18 +207,19 @@ Kod düzeni: `cli` argümanlar, `settings` sınırlar, `protocol` mesaj biçimle
 
 ## Sınırlar
 
-- **macOS'ta denenmedi.** Kod Linux'ta çalıştırıldı ve test edildi. `aarch64-apple-darwin` hedefi için yalnızca tür denetimi (`cargo check`) yapıldı. macOS'a özgü şu kısımlar da denenmedi: `ENOBUFS` davranışı (dolu gönderme kuyruğu), `mtu` için `IP_DONTFRAG`, yeniden iletim ve RTT için `TCP_CONNECTION_INFO`, sonuç dizini ve macOS terminallerinde canlı ekran.
-- macOS varsayılan olarak 9216 bayttan büyük UDP paketi göndermez, bu yüzden `mtu` orada daha büyük değer gösteremez.
-- İki ayrı makine, Wi-Fi ve NAT ile denenmedi. IPv6 yalnızca CI'da loopback (`::1`) üzerinde sınandı; `fe80::` gibi arayüze bağlı adresler denenmedi. IPv6 üzerinde `mtu` hiç denenmedi.
+- **macOS'ta yalnızca loopback üzerinde denendi** (macOS 27.3, Apple M4; aşağıda [macOS denemesi](#macos-denemesi)). Orada denenmeyenler: gerçek bir ağ arayüzü, `ENOBUFS` davranışı (dolu gönderme kuyruğu, loopback'te hiç görülmedi), `discover` ile gerçek yayın, macOS güvenlik duvarı, Terminal.app penceresinde canlı ekran (yalnızca sözde terminalde denendi), fish tamamlama ve yayımlanan paket.
+- macOS RTT'yi tam milisaniye olarak verir; "Sender's system" satırındaki RTT kısa hatlarda bu yüzden kabadır. "Latency" satırlarını programın kendisi ölçer, bu sınır onları etkilemez.
+- macOS'ta `127.0.0.1` dinleyen bir sunucu varken aynı portta `--bind 0.0.0.0` ile ikinci bir sunucu hata vermeden açılabilir; aynı makinedeki istemciler o zaman `127.0.0.1` dinleyene bağlanır. Aynı adresin ikinci kez açılması reddedilir.
+- İki ayrı makine, Wi-Fi ve NAT ile denenmedi. IPv6 yalnızca loopback (`::1`) üzerinde sınandı; `fe80::` gibi arayüze bağlı adresler denenmedi.
 - Doğruluk tek makinede, Linux ağ ad alanlarıyla ölçüldü (aşağıda). `tc netem` ortamda olmadığı için kullanılamadı.
 - Şifreleme yoktur. Anahtar yalnızca kimin test başlatabileceğini belirler; hattı dinleyen biri test trafiğini, isteği ve sonuçları görür, araya giren biri kabul edilmiş testi bozabilir. Anahtar verilmezse `0.0.0.0` dinleyen sunucuya erişebilen herkes test başlatabilir.
 - `discover` yalnızca IPv4 yayını kullanır ve yayının ulaştığı ağla sınırlıdır. Çok arayüzlü makinede yayın sistemin seçtiği arayüzden çıkar; `--address` ile başka bir ağın yayın adresini verebilirsiniz. Yanıtlar kimlik kanıtı içermez. Tek bir LAN adresini dinleyen sunucu bulunamaz, çünkü yayın o sokete ulaşmaz.
 - TCP'nin ilk saniyelerdeki yavaş başlangıcı ölçüme dahildir. Gecikmesi yüksek hatlarda `--omit 2` gibi bir değerle dışarıda bırakabilirsiniz.
 - Kuralına uygun veri akıtan kötü niyetli bir istemci, sunucunun tek test yerini en çok 6 dakika (300 saniye test, 60 saniye sayılmayan süre) tutabilir ve bunu yineleyebilir; süreyi `--max-duration` ile kısaltabilir, erişimi anahtarla sınırlayabilirsiniz. Boşta kalma sınırı yalnızca takılan veya çok yavaş davranan istemciye karşı korur.
-- 5 saniyeden uzun süren tam bir kesinti kayıp olarak raporlanmaz, testi sonlandırır.
+- 5 saniyeden uzun süren tam bir kesinti kayıp olarak raporlanmaz, testi sonlandırır. Yalnızca gönderme yapan UDP istemcisi bunu test sırasında fark etmez; bağlantı kapanmadan yanıt vermeyi bırakan bir sunucuda test süresinin bitiminden 10 saniye sonra hatayla çıkar.
 - Gecikme TCP üzerinden ölçülür. Kayıplı hatta yeniden gönderme süresi de sonuca girer, işlemci doluysa programın kendi beklemesi de eklenir.
 - Sunucunun logunu okuyan taraf takılırsa testler beklemez, sığmayan log satırları atılır.
-- `--buffer` için işletim sistemi kendi üst sınırını uyarmadan uygulayabilir (Linux'ta `net.core.rmem_max` ve `wmem_max`).
+- `--buffer` için işletim sistemi kendi üst sınırını uyarmadan uygulayabilir (Linux'ta `net.core.rmem_max` ve `wmem_max`, macOS'ta `kern.ipc.maxsockbuf`).
 - Yeniden iletim sayısı gönderenin son yazışına kadar olanı kapsar, sondaki kuyrukta kalanı içermez.
 - `--bytes` ile küçük miktarlarda TCP'nin yavaş başlangıcı ağır basar; hız ve ondan çıkan uygunluk gerçekte olduğundan kötü görünür. İlk parça saati başlatır ve hıza katılmaz.
 - Ara satırlar akışların toplamını gösterir, akış başına değerler özettedir.
@@ -247,6 +248,21 @@ Bilinen sınırları olan yapay hatlarda alınan sonuçlar:
 | Yönlendiricinin arkasında MTU'su 1400 olan hat | 1400 bayt | 1400 bayt, ICMP yanıtı engellenince de aynı |
 
 Gecikme ve kayıp, iki TUN aygıtı arasında paketleri bekleten küçük bir betikle üretildi.
+
+### macOS denemesi
+
+macOS 27.3, Apple M4 üzerinde, yalnızca `127.0.0.1` ve `::1` ile yapıldı. Makine o sırada başka işlerle çok yoğundu; bu yüzden buradan bir hız değeri çıkarılmaz, yalnızca sayımlar karşılaştırıldı. İstemci ile sunucunun arasına, geçen baytları ve paketleri kendisi sayan ayrı bir küçük program kondu.
+
+| Deneme | Bağımsız sayım | gale-speed |
+| --- | --- | --- |
+| TCP `--bytes 200M --parallel 3`, iki yön | 200.000.000 bayt (göndermede ayrıca 57 bayt tanıtım mesajı) | 200.000.000 bayt |
+| 2 saniyelik TCP, `netstat -ib` ile `lo0` | başlıklar ve diğer trafikle birlikte %0,4-0,6 fazlası | sayılan yük |
+| UDP `--rate 10M`, 2 akış, iki yön | yön başına 2082 paket | 2082 paket, kayıp yok |
+| Her 50 UDP paketinden biri atılıyor | 40 paket atıldı | 40 kayıp |
+| Her 100 paketten biri geciktiriliyor ya da yineleniyor | 22 paket | 22 sıra bozulması ya da 22 yinelenen |
+| `mtu`, `lo0` arayüzü | 16384 bayt | 16384 bayt |
+
+Her ikinci paketi 5 ms bekleten aracıyla jitter 5,9-6,1 ms ölçüldü; yoğun makinede bekletme süresinin kendisi de uzadığı için bu yalnızca kaba bir karşılaştırmadır. Yüksek UDP hedeflerinde (1 Gbit/s ve üstü) alıcı makinenin yetişememesinden kaynaklanan kayıp görüldü. `Ctrl-C`, `SIGTERM`, yarıda kapanan veya askıya alınan sunucu, dolu port, canlı ekrandan `q`, `Esc` ve `Ctrl-C` ile çıkış, anahtar, `ping`, `monitor`, `history`, `compare`, loopback'te `discover`, bash 3.2 ve zsh tamamlama betiklerinin yüklenmesi de denendi.
 
 ## Geliştirme
 

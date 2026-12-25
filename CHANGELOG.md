@@ -1,5 +1,10 @@
 # Değişiklikler
 
+## Yayımlanmadı
+
+- macOS'ta `mtu` artık 9216 baytlık varsayılan gönderme tamponuna takılmaz, arayüzün gerçek değerini bulur.
+- `--buffer 4K`, yardımda yazdığı gibi kabul edilir.
+
 ## 0.3.0
 
 Protokol 3. Eski sürümlerle birlikte çalışmaz, iki taraf da sürümlerin farklı olduğunu söyler.

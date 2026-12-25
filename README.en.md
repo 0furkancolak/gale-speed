@@ -45,7 +45,9 @@ gale-speed compare                                      # the last two saved res
 
 ## Limits
 
-- **Never run on macOS yet.** It is developed and tested on Linux; for macOS only the compiler's checks were run.
+- **On macOS it was only tried over loopback** (macOS 27.3, Apple M4): TCP and UDP in both directions over `127.0.0.1` and `::1`, with byte, packet and loss counts that matched an independent counter. The machine was very busy, so no speed figures are given. Not tried there: a real network interface, a full send queue (`ENOBUFS`), a real `discover` broadcast, the macOS firewall, the live screen in Terminal.app (only in a pseudo terminal), fish completions and the published package.
+- macOS gives the RTT in whole milliseconds, so the "Sender's system" RTT is coarse on short lines.
+- On macOS a second server with `--bind 0.0.0.0` starts without an error on a port where another one listens on `127.0.0.1`. Clients on the same machine then reach the one on `127.0.0.1`.
 - Not tried between two separate machines, over Wi-Fi or through NAT. Accuracy was checked on artificial lines with known rate, delay and loss on one Linux machine.
 - Nothing is encrypted. The key only decides who may start a test. Without one, everybody who reaches the server can start tests.
 - `discover` works in the local IPv4 network only.
