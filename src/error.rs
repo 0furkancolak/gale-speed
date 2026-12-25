@@ -30,6 +30,14 @@ pub enum Error {
         source: io::Error,
     },
     Listen(io::Error),
+    /// The shared key cannot be used.
+    Key(String),
+    /// The server does not ask for the key that the user gave.
+    OpenServer,
+    /// The server asks for a key but does not know it itself.
+    UnprovenServer,
+    /// The operating system gave no random numbers.
+    Randomness,
     /// Writing results for the user failed.
     Output(io::Error),
     Network(io::Error),
@@ -49,6 +57,10 @@ impl fmt::Display for Error {
             Self::Rejected(rejection) => write!(f, "the server refused the test: {rejection}"),
             Self::Resolve { host, source } => write!(f, "cannot resolve {host}: {source}"),
             Self::Connect { host, source } => write!(f, "cannot connect to {host}: {source}"),
+            Self::Key(problem) => write!(f, "cannot use the key: {problem}"),
+            Self::OpenServer => f.write_str("a key was given, but this server does not ask for one"),
+            Self::UnprovenServer => f.write_str("the server could not prove that it knows the key"),
+            Self::Randomness => f.write_str("the operating system gave no random numbers"),
             Self::Listen(source) => write!(f, "cannot listen: {source}"),
             Self::Output(source) => write!(f, "cannot write output: {source}"),
             Self::Network(source) => write!(f, "network error: {source}"),

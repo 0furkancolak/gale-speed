@@ -7,42 +7,48 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::cli::ServerOptions;
-use crate::connection::{Control, prepare, read_message, send_message};
+use crate::connection::{Control, prepare, read_message};
 use crate::error::{Error, Result};
 use crate::flow::Side;
 use crate::format::{self, total_bytes};
+use crate::key::Key;
 use crate::latency::Pinger;
-use crate::protocol::{self, AbortReason, Message, OPENING_LENGTH, Opening, Rejection, Response};
+use crate::protocol::{self, AbortReason, Message, OPENING_LENGTH, Opening, Rejection};
 use crate::random::session_token;
 use crate::session::{self, Media, Results};
 use crate::settings::{TestSettings, Transport};
 use crate::tcp::DataStream;
 use crate::udp::{UdpChannel, bind_server_socket};
+use admission::{Admission, Admitted, HANDSHAKE_LIMIT, reject};
 use joins::{Booking, JoinDesk, Joined};
 use log::Log;
 use slot::{SlotGuard, Slots};
 
+mod admission;
 mod joins;
 mod log;
+mod queue;
 mod slot;
 mod timestamp;
 
 /// Leaves room for handshakes next to a test with 16 streams in both directions.
 const MAX_CONNECTIONS: usize = 64;
-const CONCURRENT_TESTS: usize = 1;
-const HANDSHAKE_LIMIT: Duration = Duration::from_secs(5);
 const IDLE_PHASE_LIMIT: Duration = Duration::from_secs(5);
-/// Longer than a finished test needs to wind down, so back-to-back tests are not refused.
-const TEST_SLOT_WAIT: Duration = Duration::from_secs(3);
 const ACCEPT_RETRY_PAUSE: Duration = Duration::from_millis(100);
 
 pub fn run(options: &ServerOptions, output: &mut dyn Write) -> Result<()> {
+    let key = Key::load(options.key_file.as_deref()).map_err(Error::Key)?;
     let listener = TcpListener::bind((options.bind, options.port)).map_err(Error::Listen)?;
     let address = listener.local_addr().map_err(Error::Listen)?;
     writeln!(output, "Listening on {address}").map_err(Error::Output)?;
     let shared = Shared {
         connection_slots: Arc::new(Slots::new(MAX_CONNECTIONS)),
-        test_slots: Arc::new(Slots::new(CONCURRENT_TESTS)),
+        admission: Arc::new(Admission {
+            key,
+            queue: Arc::default(),
+            max_wait: options.max_wait,
+            max_duration: options.max_duration,
+        }),
         join_desk: Arc::default(),
         log: Log::start(io::stderr()).map_err(Error::Listen)?,
     };
@@ -53,7 +59,7 @@ pub fn run(options: &ServerOptions, output: &mut dyn Write) -> Result<()> {
 #[derive(Clone)]
 struct Shared {
     connection_slots: Arc<Slots>,
-    test_slots: Arc<Slots>,
+    admission: Arc<Admission>,
     join_desk: Arc<JoinDesk>,
     log: Log,
 }
@@ -97,11 +103,11 @@ fn handle_connection(stream: TcpStream, slot: SlotGuard, shared: &Shared) -> Res
             }
             Err(Error::InvalidMessage("data stream without a test"))
         }
-        Opening::Test(settings) => {
-            let Some(_test_slot) = Slots::acquire(&shared.test_slots, TEST_SLOT_WAIT) else {
-                return Err(reject(&stream, Rejection::Busy));
-            };
-            serve_test(stream, &settings, shared).map(Some)
+        Opening::Test => {
+            let (turn, admitted) = shared.admission.admit(&stream)?;
+            let outcome = serve_test(stream, &admitted, &shared.join_desk);
+            drop(turn);
+            outcome.map(Some)
         }
     }
 }
@@ -112,26 +118,19 @@ fn read_opening(stream: &TcpStream) -> Result<Opening> {
     protocol::decode_opening(&opening).map_err(|rejection| reject(stream, rejection))
 }
 
-/// Tells the client why, and returns the error to log. A client that has already gone does
-/// not change the reason.
-fn reject(stream: &TcpStream, rejection: Rejection) -> Error {
-    let response = protocol::encode_response(Response::Rejected(rejection));
-    let _ = send_message(stream, &response);
-    Error::Rejected(rejection)
-}
-
-fn serve_test(stream: TcpStream, settings: &TestSettings, shared: &Shared) -> Result<String> {
+fn serve_test(stream: TcpStream, admitted: &Admitted, join_desk: &Arc<JoinDesk>) -> Result<String> {
+    let settings = &admitted.settings;
     let token = session_token();
     let udp_channel = match settings.transport {
-        Transport::Tcp => None,
+        Transport::Tcp(_) => None,
         Transport::Udp(udp) => {
             let socket =
                 bind_server_socket(&stream).map_err(|_| reject(&stream, Rejection::UdpUnavailable))?;
             Some(UdpChannel { socket, token, settings: udp })
         }
     };
-    let booking = JoinDesk::book(&shared.join_desk, token);
-    send_message(&stream, &protocol::encode_response(Response::Accepted { token }))?;
+    let booking = JoinDesk::book(join_desk, token);
+    admitted.accept(&stream, token)?;
     let mut control = Control::new(stream)?;
     let outcome = run_test(&mut control, settings, udp_channel, booking);
     match &outcome {

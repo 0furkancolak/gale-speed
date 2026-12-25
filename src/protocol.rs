@@ -1,8 +1,10 @@
 //! Fixed-size messages exchanged between client and server.
 //!
 //! Every connection starts with an [`Opening`], which either asks for a test or adds a TCP
-//! data stream to a running one. The connection that asked for the test then carries
-//! [`Message`]s until the end.
+//! data stream to a running one. For a test the server answers [`Response::Welcome`] and a
+//! nonce, the client sends its request with a nonce and a proof that it knows the key, and
+//! the server accepts, rejects or tells the place in the queue. After that the connection
+//! carries [`Message`]s until the end.
 //!
 //! Every field is big-endian. Fixed sizes mean a peer can never make the other side
 //! allocate or wait for an amount of data it chooses.
@@ -10,42 +12,47 @@
 use std::fmt;
 
 use crate::error::{Error, Result};
-use crate::settings::{Direction, TestSettings, Traffic, Transport, UdpSettings};
+use crate::settings::Direction;
 
 pub use message::{AbortReason, MESSAGE_LENGTH, Message, UdpReport};
+pub(crate) use request::decode_request;
+pub use request::{REQUEST_LENGTH, encode_request};
 
 mod message;
+mod request;
 #[cfg(test)]
 mod tests;
 
 const MAGIC: [u8; 4] = *b"GALE";
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 
-/// Version 1 used the same length, so programs of both versions read a whole opening from
-/// each other and can answer that the versions differ.
+/// All versions use the same lengths here, so programs of any two versions read a whole
+/// opening from each other and can answer that the versions differ.
 pub const OPENING_LENGTH: usize = 19;
 pub const RESPONSE_LENGTH: usize = 14;
 
-/// The rate has 48 bits to stay within `OPENING_LENGTH`.
-const RATE_LENGTH: usize = 6;
+pub const NONCE_LENGTH: usize = 32;
 
 mod code {
-    pub const TCP_TEST: u8 = 1;
-    pub const UDP_TEST: u8 = 2;
+    pub const TEST: u8 = 1;
     pub const JOIN: u8 = 3;
     pub const UPLOAD: u8 = 1;
     pub const DOWNLOAD: u8 = 2;
-    pub const BOTH_WAYS: u8 = 3;
     pub const ACCEPTED: u8 = 0;
     pub const BUSY: u8 = 1;
     pub const INVALID_REQUEST: u8 = 2;
     pub const UNSUPPORTED_VERSION: u8 = 3;
     pub const UDP_UNAVAILABLE: u8 = 4;
+    pub const WRONG_KEY: u8 = 5;
+    pub const TOO_LONG: u8 = 6;
+    pub const WELCOME: u8 = 7;
+    pub const WELCOME_WITH_KEY: u8 = 8;
+    pub const QUEUED: u8 = 9;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opening {
-    Test(TestSettings),
+    Test,
     /// Adds the TCP stream to the test that was accepted with this token.
     Join(Join),
 }
@@ -63,33 +70,36 @@ pub enum Rejection {
     InvalidRequest,
     UnsupportedVersion,
     UdpUnavailable,
+    WrongKey,
+    /// The server allows at most this many seconds.
+    TooLong(u64),
+}
+
+/// Whether a server lets everybody in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Open,
+    KeyRequired,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Response {
-    /// Carries the token that joining streams and UDP datagrams of this test must repeat.
+    /// The server's nonce follows.
+    Welcome(Access),
+    /// Another test is running. One is the next place to be served.
+    Queued {
+        position: u64,
+    },
+    /// The server's proof follows. Carries the token that joining streams and UDP datagrams of this test must repeat.
     Accepted {
         token: u64,
     },
     Rejected(Rejection),
 }
 
-pub fn encode_request(settings: &TestSettings) -> Vec<u8> {
-    let no_udp = UdpSettings { rate_bps: 0, payload_bytes: 0 };
-    let (purpose, udp) = match settings.transport {
-        Transport::Tcp => (code::TCP_TEST, no_udp),
-        Transport::Udp(udp) => (code::UDP_TEST, udp),
-    };
-    let traffic = match settings.traffic {
-        Traffic::OneWay(direction) => encode_direction(direction),
-        Traffic::BothWays => code::BOTH_WAYS,
-    };
-    let mut message = start_opening(purpose);
-    message.push(traffic);
-    message.extend(settings.duration_secs.to_be_bytes());
-    message.extend([settings.omit_secs, settings.parallel]);
-    message.extend(&udp.rate_bps.to_be_bytes()[size_of::<u64>() - RATE_LENGTH..]);
-    message.extend(udp.payload_bytes.to_be_bytes());
+pub fn encode_test_opening() -> Vec<u8> {
+    let mut message = start_opening(code::TEST);
+    message.resize(OPENING_LENGTH, 0);
     message
 }
 
@@ -116,11 +126,7 @@ pub fn decode_opening(message: &[u8]) -> std::result::Result<Opening, Rejection>
     if fields.u8() != Ok(VERSION) {
         return Err(Rejection::UnsupportedVersion);
     }
-    let opening = decode_purpose(&mut fields).map_err(|_| Rejection::InvalidRequest)?;
-    if let Opening::Test(settings) = opening {
-        settings.validate().map_err(|_| Rejection::InvalidRequest)?;
-    }
-    Ok(opening)
+    decode_purpose(&mut fields).map_err(|_| Rejection::InvalidRequest)
 }
 
 fn decode_purpose(fields: &mut Fields) -> std::result::Result<Opening, Malformed> {
@@ -130,27 +136,9 @@ fn decode_purpose(fields: &mut Fields) -> std::result::Result<Opening, Malformed
             let direction = decode_direction(fields.u8()?)?;
             Ok(Opening::Join(Join { token, direction, index: fields.u8()? }))
         }
-        code::TCP_TEST => decode_settings(fields, |_| Transport::Tcp),
-        code::UDP_TEST => decode_settings(fields, Transport::Udp),
+        code::TEST => Ok(Opening::Test),
         _ => Err(Malformed),
     }
-}
-
-fn decode_settings(
-    fields: &mut Fields,
-    choose_transport: impl FnOnce(UdpSettings) -> Transport,
-) -> std::result::Result<Opening, Malformed> {
-    let traffic = match fields.u8()? {
-        code::BOTH_WAYS => Traffic::BothWays,
-        one_way => Traffic::OneWay(decode_direction(one_way)?),
-    };
-    let duration_secs = fields.u16()?;
-    let omit_secs = fields.u8()?;
-    let parallel = fields.u8()?;
-    let rate: [u8; RATE_LENGTH] = fields.array()?;
-    let rate_bps = rate.iter().fold(0, |value, byte| value << 8 | u64::from(*byte));
-    let transport = choose_transport(UdpSettings { rate_bps, payload_bytes: fields.u16()? });
-    Ok(Opening::Test(TestSettings { transport, traffic, duration_secs, omit_secs, parallel }))
 }
 
 fn encode_direction(direction: Direction) -> u8 {
@@ -169,14 +157,18 @@ fn decode_direction(byte: u8) -> std::result::Result<Direction, Malformed> {
 }
 
 pub fn encode_response(response: Response) -> Vec<u8> {
-    let (status, token) = match response {
+    let (status, value) = match response {
+        Response::Welcome(Access::Open) => (code::WELCOME, 0),
+        Response::Welcome(Access::KeyRequired) => (code::WELCOME_WITH_KEY, 0),
+        Response::Queued { position } => (code::QUEUED, position),
         Response::Accepted { token } => (code::ACCEPTED, token),
+        Response::Rejected(Rejection::TooLong(limit_secs)) => (code::TOO_LONG, limit_secs),
         Response::Rejected(rejection) => (rejection.code(), 0),
     };
     let mut message = Vec::with_capacity(RESPONSE_LENGTH);
     message.extend(MAGIC);
     message.extend([VERSION, status]);
-    message.extend(token.to_be_bytes());
+    message.extend(value.to_be_bytes());
     message
 }
 
@@ -187,12 +179,19 @@ pub fn decode_response(message: &[u8; RESPONSE_LENGTH]) -> Result<Response> {
     }
     // A server of another version still explains itself through the status field.
     let _version = fields.u8()?;
-    let response = match fields.u8()? {
-        code::ACCEPTED => Response::Accepted { token: fields.u64()? },
+    let status = fields.u8()?;
+    let value = fields.u64()?;
+    let response = match status {
+        code::WELCOME => Response::Welcome(Access::Open),
+        code::WELCOME_WITH_KEY => Response::Welcome(Access::KeyRequired),
+        code::QUEUED => Response::Queued { position: value },
+        code::ACCEPTED => Response::Accepted { token: value },
         code::BUSY => Response::Rejected(Rejection::Busy),
         code::INVALID_REQUEST => Response::Rejected(Rejection::InvalidRequest),
         code::UNSUPPORTED_VERSION => Response::Rejected(Rejection::UnsupportedVersion),
         code::UDP_UNAVAILABLE => Response::Rejected(Rejection::UdpUnavailable),
+        code::WRONG_KEY => Response::Rejected(Rejection::WrongKey),
+        code::TOO_LONG => Response::Rejected(Rejection::TooLong(value)),
         _ => return Err(Error::InvalidMessage("unknown handshake status")),
     };
     Ok(response)
@@ -205,12 +204,17 @@ impl Rejection {
             Self::InvalidRequest => code::INVALID_REQUEST,
             Self::UnsupportedVersion => code::UNSUPPORTED_VERSION,
             Self::UdpUnavailable => code::UDP_UNAVAILABLE,
+            Self::WrongKey => code::WRONG_KEY,
+            Self::TooLong(_) => code::TOO_LONG,
         }
     }
 }
 
 impl fmt::Display for Rejection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Self::TooLong(limit_secs) = self {
+            return write!(f, "its limit is {limit_secs} seconds per test, omitted time included");
+        }
         f.write_str(match self {
             Self::Busy => "it is busy with another test",
             Self::InvalidRequest => "the request is invalid",
@@ -218,6 +222,8 @@ impl fmt::Display for Rejection {
                 "client and server versions differ, use the same version on both sides"
             }
             Self::UdpUnavailable => "its UDP port is unavailable",
+            Self::WrongKey => "it needs a key, and none or a wrong one was given",
+            Self::TooLong(_) => "the test is too long",
         })
     }
 }
@@ -248,6 +254,10 @@ impl Fields<'_> {
 
     pub fn u16(&mut self) -> std::result::Result<u16, Malformed> {
         self.array().map(u16::from_be_bytes)
+    }
+
+    pub fn u32(&mut self) -> std::result::Result<u32, Malformed> {
+        self.array().map(u32::from_be_bytes)
     }
 
     pub fn u64(&mut self) -> std::result::Result<u64, Malformed> {

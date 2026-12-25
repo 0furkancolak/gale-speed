@@ -33,7 +33,7 @@ struct Progress {
 
 impl Watchdog {
     pub fn new(settings: &TestSettings, side: Side, flows: &[Flow], start: Instant) -> Self {
-        let is_udp = settings.transport != Transport::Tcp;
+        let is_udp = matches!(settings.transport, Transport::Udp(_));
         let is_visible = |flow: &Flow| !is_udp || flow.role == Role::Receiver;
         let has_client_data = settings.traffic.includes(Direction::Upload);
         let needs_messages = is_udp && side == Side::Server && !has_client_data;
@@ -85,7 +85,7 @@ impl Progress {
 
 fn idle_limit(transport: Transport) -> Duration {
     match transport {
-        Transport::Tcp => IDLE_LIMIT,
+        Transport::Tcp(_) => IDLE_LIMIT,
         Transport::Udp(udp) => {
             let packet_secs = f64::from(udp.payload_bytes) * 8.0 / udp.rate_bps as f64;
             IDLE_LIMIT + Duration::from_secs_f64(packet_secs * MISSING_PACKETS)

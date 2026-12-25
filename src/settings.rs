@@ -10,6 +10,9 @@ mod tests;
 pub const DURATION_LIMITS_SECS: RangeInclusive<u16> = 1..=300;
 pub const OMIT_LIMITS_SECS: RangeInclusive<u8> = 0..=60;
 pub const PARALLEL_LIMITS: RangeInclusive<u8> = 1..=16;
+/// Applies to a test of a fixed amount, from one byte to a terabyte.
+pub const AMOUNT_LIMITS_BYTES: RangeInclusive<u64> = 1..=1_000_000_000_000;
+pub const BUFFER_LIMITS_BYTES: RangeInclusive<u32> = 4096..=67_108_864;
 pub const RATE_LIMITS_BPS: RangeInclusive<u64> = 10_000..=10_000_000_000;
 /// The upper bound is the largest payload of a 9000 byte jumbo frame.
 pub const PAYLOAD_LIMITS_BYTES: RangeInclusive<u16> = 64..=8972;
@@ -48,9 +51,19 @@ pub struct UdpSettings {
     pub payload_bytes: u16,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TcpSettings {
+    /// Target per direction, shared by its streams. Without it they go as fast as they can.
+    pub rate_bps: Option<u64>,
+    /// Size of the socket buffers, which limits the TCP window.
+    pub buffer_bytes: Option<u32>,
+    /// Amount per direction, shared by its streams. The test ends when it has arrived.
+    pub amount_bytes: Option<u64>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
-    Tcp,
+    Tcp(TcpSettings),
     Udp(UdpSettings),
 }
 
@@ -58,11 +71,11 @@ pub enum Transport {
 pub struct TestSettings {
     pub transport: Transport,
     pub traffic: Traffic,
-    /// Measured time, without the omitted seconds.
+    /// Measured time without the omitted seconds, or the time limit for a fixed amount.
     pub duration_secs: u16,
     /// Seconds of traffic before the measurement starts.
     pub omit_secs: u8,
-    /// TCP streams per direction.
+    /// Streams per direction.
     pub parallel: u8,
 }
 
@@ -91,17 +104,53 @@ impl TestSettings {
             return Err("parallel streams must be between 1 and 16");
         }
         match self.transport {
-            Transport::Tcp => Ok(()),
+            Transport::Tcp(tcp) if tcp.amount_bytes.is_some() && self.omit_secs > 0 => {
+                Err("a fixed amount cannot be combined with omitted time")
+            }
+            Transport::Tcp(tcp) => tcp.validate(),
             Transport::Udp(_) if self.parallel != 1 => Err("parallel streams are only available for TCP"),
             Transport::Udp(udp) => udp.validate(),
         }
     }
 }
 
+impl Transport {
+    pub fn amount_bytes(&self) -> Option<u64> {
+        match self {
+            Self::Tcp(tcp) => tcp.amount_bytes,
+            Self::Udp(_) => None,
+        }
+    }
+}
+
+impl TcpSettings {
+    fn validate(&self) -> Result<(), &'static str> {
+        if self.rate_bps.is_some_and(|rate| !RATE_LIMITS_BPS.contains(&rate)) {
+            return Err(RATE_VIOLATION);
+        }
+        if self.buffer_bytes.is_some_and(|size| !BUFFER_LIMITS_BYTES.contains(&size)) {
+            return Err("buffer must be between 4K and 64M (4096 to 67108864 bytes)");
+        }
+        if self.amount_bytes.is_some_and(|amount| !AMOUNT_LIMITS_BYTES.contains(&amount)) {
+            return Err("amount must be between 1 byte and 1000G bytes");
+        }
+        Ok(())
+    }
+}
+
+/// The part of a direction's total that one of its streams takes on. The parts add up to
+/// the total exactly.
+pub fn share(total: u64, parallel: u8, index: u8) -> u64 {
+    let (streams, index) = (u64::from(parallel), u64::from(index));
+    total / streams + u64::from(index < total % streams)
+}
+
+const RATE_VIOLATION: &str = "rate must be between 10K and 10G bits per second";
+
 impl UdpSettings {
     fn validate(&self) -> Result<(), &'static str> {
         if !RATE_LIMITS_BPS.contains(&self.rate_bps) {
-            return Err("rate must be between 10K and 10G bits per second");
+            return Err(RATE_VIOLATION);
         }
         if !PAYLOAD_LIMITS_BYTES.contains(&self.payload_bytes) {
             return Err("payload must be between 64 and 8972 bytes");
@@ -131,7 +180,7 @@ impl fmt::Display for Traffic {
 impl fmt::Display for Transport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Tcp => "TCP",
+            Self::Tcp(_) => "TCP",
             Self::Udp(_) => "UDP",
         })
     }

@@ -82,7 +82,7 @@ fn server_counts_losses_reordering_and_duplicates_exactly() {
 
 #[test]
 fn second_client_waits_or_is_told_that_the_server_is_busy() {
-    let server = RunningServer::start();
+    let server = RunningServer::start_with_options(&["--max-wait", "3"]);
     let address = server.address;
     let long_test = thread::spawn(move || run_client(address, &["--duration", "6", "--direction", "upload"]));
     thread::sleep(Duration::from_secs(1));

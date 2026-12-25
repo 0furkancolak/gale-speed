@@ -8,11 +8,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{
-    RawTest, RunningServer, accepted_token, client_command, read_response, request, run_client, stderr,
-    tcp_upload, udp_upload, wait_for_exit,
+    RawTest, RunningServer, accept_client, accepted_token, client_command, read_response, request,
+    run_client, stderr, tcp_upload, udp_upload, wait_for_exit,
 };
 use gale_speed::error::Error;
-use gale_speed::protocol::{self, AbortReason, Join, Message, Rejection, Response};
+use gale_speed::protocol::{self, AbortReason, Access, Join, Message, Rejection, Response};
 use gale_speed::settings::Direction;
 
 const LONG_TEST_SECS: u16 = 300;
@@ -85,31 +85,37 @@ fn server_refuses_another_protocol_version() {
     const VERSION_OFFSET: usize = 4;
     let server = RunningServer::start();
     let mut stream = server.connect();
-    let mut message = protocol::encode_request(&tcp_upload(1));
+    let mut message = protocol::encode_test_opening();
     message[VERSION_OFFSET] += 1;
     stream.write_all(&message).unwrap();
     assert_eq!(read_response(&stream), Response::Rejected(Rejection::UnsupportedVersion));
 }
 
-/// What `gale-speed` 0.1.0 sent for `client HOST --duration 1 --direction upload`.
+/// What 0.1.0 and 0.2.0 sent for `client HOST --duration 1 --direction upload`.
 #[test]
-fn server_tells_an_old_client_that_the_versions_differ() {
+fn server_tells_old_clients_that_the_versions_differ() {
     const VERSION_1_REQUEST: &[u8; 19] = b"GALE\x01\x01\x01\x00\x01\0\0\0\0\0\0\0\0\0\0";
+    const VERSION_2_REQUEST: &[u8; 19] = b"GALE\x02\x01\x01\x00\x01\0\x01\0\0\0\0\0\0\0\0";
     let server = RunningServer::start();
-    let mut stream = server.connect();
-    stream.write_all(VERSION_1_REQUEST).unwrap();
-    assert_eq!(read_response(&stream), Response::Rejected(Rejection::UnsupportedVersion));
+    for old_request in [VERSION_1_REQUEST, VERSION_2_REQUEST] {
+        let mut stream = server.connect();
+        stream.write_all(old_request).unwrap();
+        assert_eq!(read_response(&stream), Response::Rejected(Rejection::UnsupportedVersion));
+    }
 }
 
-/// What a 0.1.0 server answers to a request of any other version.
+/// What 0.1.0 and 0.2.0 servers answer to a request of any other version.
 #[test]
 fn client_tells_that_an_old_server_has_another_version() {
     const VERSION_1_REJECTION: &[u8; 14] = b"GALE\x01\x03\0\0\0\0\0\0\0\0";
-    let address = fake_server(|mut stream| {
-        stream.read_exact(&mut [0; protocol::OPENING_LENGTH]).unwrap();
-        stream.write_all(VERSION_1_REJECTION).unwrap();
-    });
-    assert_client_fails(address, &[], "versions differ");
+    const VERSION_2_REJECTION: &[u8; 14] = b"GALE\x02\x03\0\0\0\0\0\0\0\0";
+    for old_rejection in [VERSION_1_REJECTION, VERSION_2_REJECTION] {
+        let address = fake_server(|mut stream| {
+            stream.read_exact(&mut [0; protocol::OPENING_LENGTH]).unwrap();
+            stream.write_all(old_rejection).unwrap();
+        });
+        assert_client_fails(address, &[], "versions differ");
+    }
 }
 
 #[test]
@@ -125,7 +131,7 @@ fn dripping_client_cannot_extend_the_handshake() {
     let server = RunningServer::start();
     let start = Instant::now();
     let mut stream = server.connect();
-    let message = protocol::encode_request(&tcp_upload(1));
+    let message = protocol::encode_test_opening();
     for byte in &message[..message.len() - 1] {
         if stream.write_all(&[*byte]).is_err() {
             break;
@@ -328,9 +334,8 @@ fn unread_log_does_not_stop_the_server() {
 /// Here the system answers each datagram with "port unreachable".
 #[test]
 fn client_explains_rejected_udp() {
-    let address = fake_server(|mut stream| {
-        let response = protocol::encode_response(Response::Accepted { token: 1 });
-        stream.write_all(&response).unwrap();
+    let address = fake_server(|stream| {
+        accept_client(&stream, Access::Open, 1);
         thread::sleep(Duration::from_secs(20));
     });
     assert_client_fails(address, &["--udp"], "firewall");
@@ -338,11 +343,10 @@ fn client_explains_rejected_udp() {
 
 #[test]
 fn client_explains_unreachable_udp() {
-    let address = fake_server(|mut stream| {
-        let response = protocol::encode_response(Response::Accepted { token: 1 });
+    let address = fake_server(|stream| {
         // Holds the UDP port without ever confirming that a datagram arrived.
         let _socket = UdpSocket::bind(stream.local_addr().unwrap()).unwrap();
-        stream.write_all(&response).unwrap();
+        accept_client(&stream, Access::Open, 1);
         thread::sleep(Duration::from_secs(20));
     });
     assert_client_fails(address, &["--udp"], "firewall");
@@ -359,11 +363,7 @@ fn both_sides_explain_udp_dropped_on_the_way() {
 
 #[test]
 fn client_does_not_blame_a_firewall_when_the_server_leaves() {
-    let address = fake_server(|mut stream| {
-        stream.read_exact(&mut [0; protocol::OPENING_LENGTH]).unwrap();
-        let response = protocol::encode_response(Response::Accepted { token: 1 });
-        stream.write_all(&response).unwrap();
-    });
+    let address = fake_server(|stream| accept_client(&stream, Access::Open, 1));
     assert_client_fails(address, &["--udp"], "closed the connection");
 }
 

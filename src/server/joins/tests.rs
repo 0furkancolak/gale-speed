@@ -2,11 +2,11 @@ use std::net::{TcpListener, TcpStream};
 
 use super::super::slot::Slots;
 use super::*;
-use crate::settings::{Direction, Traffic, Transport};
+use crate::settings::{Direction, TcpSettings, Traffic, Transport};
 
 const TOKEN: u64 = 5;
 const SETTINGS: TestSettings = TestSettings {
-    transport: Transport::Tcp,
+    transport: Transport::Tcp(TcpSettings { rate_bps: None, buffer_bytes: None, amount_bytes: None }),
     traffic: Traffic::OneWay(Direction::Upload),
     duration_secs: 1,
     omit_secs: 0,

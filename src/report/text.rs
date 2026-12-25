@@ -27,6 +27,10 @@ pub fn heading(settings: &TestSettings, server: SocketAddr) -> String {
     format!("{transport} {traffic} with {server}, {duration} s{}", details.concat())
 }
 
+pub fn queue_line(position: u64) -> String {
+    format!("Waiting for the server, place {position} in its queue")
+}
+
 pub fn interval_line(settings: &TestSettings, interval: &Interval) -> String {
     let label = match settings.traffic {
         Traffic::OneWay(_) => String::new(),

@@ -1,24 +1,25 @@
 //! Runs the requested tests against a server and prints the results.
 
 use std::io::{self, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 use crate::cli::{ClientOptions, OutputFormat};
-use crate::connection::{Control, POLL_INTERVAL, prepare, read_message, send_message};
+use crate::connection::{Control, POLL_INTERVAL, send_message};
 use crate::error::{Error, Result};
 use crate::flow::Side;
+use crate::key::Key;
 use crate::latency::Pinger;
 use crate::progress::Interval;
-use crate::protocol::{self, Join, Message, RESPONSE_LENGTH, Response};
+use crate::protocol::{self, Join, Message};
 use crate::report::{self, TestReport};
 use crate::session::{self, Media};
 use crate::settings::{TestSettings, Transport, UdpSettings};
 use crate::tcp::DataStream;
 use crate::udp::{UdpChannel, connect_client_socket};
+use connect::{Admitted, connect_address};
 
-const CONNECT_LIMIT: Duration = Duration::from_secs(5);
-const HANDSHAKE_LIMIT: Duration = Duration::from_secs(10);
+mod connect;
+
 /// Longer than the server waits, so that normally the server decides and both sides report
 /// the same reason.
 const START_LIMIT: Duration = Duration::from_secs(10);
@@ -41,14 +42,20 @@ fn run_for_json(options: &ClientOptions, output: &mut dyn Write) -> Result<()> {
 }
 
 fn run_tests(options: &ClientOptions, output: &mut dyn Write) -> Result<Vec<TestReport>> {
-    let tests = options.direction.tests().iter();
-    tests.map(|&traffic| run_test(options, options.settings(traffic), output)).collect()
+    let key = Key::load(options.target.key_file.as_deref()).map_err(Error::Key)?;
+    let tests = options.plan.direction.tests().iter();
+    tests.map(|&traffic| run_test(options, key.as_ref(), options.plan.settings(traffic), output)).collect()
 }
 
-fn run_test(options: &ClientOptions, settings: TestSettings, output: &mut dyn Write) -> Result<TestReport> {
-    let stream = connect(&options.host, options.port)?;
-    let server = stream.peer_addr()?;
-    let token = shake_hands(&stream, &settings)?;
+fn run_test(
+    options: &ClientOptions,
+    key: Option<&Key>,
+    settings: TestSettings,
+    output: &mut dyn Write,
+) -> Result<TestReport> {
+    let on_queued = &mut |position| print_line(output, &report::queue_line(position));
+    let Admitted { stream, server, token } =
+        connect::request_test(&options.target, key, &settings, on_queued)?;
     print_line(output, &report::heading(&settings, server))?;
 
     let mut control = Control::new(stream)?;
@@ -76,36 +83,6 @@ fn run_test(options: &ClientOptions, settings: TestSettings, output: &mut dyn Wr
     Ok(report)
 }
 
-fn connect(host: &str, port: u16) -> Result<TcpStream> {
-    let addresses =
-        (host, port).to_socket_addrs().map_err(|source| Error::Resolve { host: host.to_owned(), source })?;
-    let mut last_failure = io::Error::new(io::ErrorKind::NotFound, "the host has no address");
-    for address in addresses {
-        match connect_address(&address) {
-            Ok(stream) => return Ok(stream),
-            Err(error) => last_failure = error,
-        }
-    }
-    Err(Error::Connect { host: host.to_owned(), source: last_failure })
-}
-
-fn connect_address(address: &SocketAddr) -> io::Result<TcpStream> {
-    let stream = TcpStream::connect_timeout(address, CONNECT_LIMIT)?;
-    prepare(&stream)?;
-    Ok(stream)
-}
-
-fn shake_hands(stream: &TcpStream, settings: &TestSettings) -> Result<u64> {
-    send_message(stream, &protocol::encode_request(settings))?;
-    let deadline = Instant::now() + HANDSHAKE_LIMIT;
-    let message: [u8; RESPONSE_LENGTH] =
-        read_message(stream, deadline, "waiting for the server's handshake")?;
-    match protocol::decode_response(&message)? {
-        Response::Accepted { token } => Ok(token),
-        Response::Rejected(rejection) => Err(Error::Rejected(rejection)),
-    }
-}
-
 /// Opens what carries the test data and returns once the server has started the test.
 fn open_media(
     control: &mut Control,
@@ -114,7 +91,7 @@ fn open_media(
     pinger: &mut Pinger,
 ) -> Result<Media> {
     match settings.transport {
-        Transport::Tcp => {
+        Transport::Tcp(_) => {
             let streams = open_streams(control, settings, token)?;
             let timeout = Error::Timeout("waiting for the server to start the test");
             await_start(control, pinger, || Ok(()), timeout)?;

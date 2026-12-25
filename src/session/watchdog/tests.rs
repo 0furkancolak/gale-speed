@@ -1,5 +1,5 @@
 use super::*;
-use crate::settings::{Traffic, UdpSettings};
+use crate::settings::{TcpSettings, Traffic, UdpSettings};
 
 const TICK: Duration = Duration::from_secs(1);
 
@@ -34,19 +34,20 @@ fn seconds_until_stalled(
     unreachable!()
 }
 
+const TCP: Transport = Transport::Tcp(TcpSettings { rate_bps: None, buffer_bytes: None, amount_bytes: None });
 const NEVER: u32 = 101;
 const UPLOAD: Traffic = Traffic::OneWay(Direction::Upload);
 const DOWNLOAD: Traffic = Traffic::OneWay(Direction::Download);
 
 #[test]
 fn silent_tcp_client_is_stuck_after_the_limit() {
-    assert_eq!(seconds_until_stalled(settings(Transport::Tcp, UPLOAD), |_, _, _| {}), 6);
-    assert_eq!(seconds_until_stalled(settings(Transport::Tcp, DOWNLOAD), |_, _, _| {}), 6);
+    assert_eq!(seconds_until_stalled(settings(TCP, UPLOAD), |_, _, _| {}), 6);
+    assert_eq!(seconds_until_stalled(settings(TCP, DOWNLOAD), |_, _, _| {}), 6);
 }
 
 #[test]
 fn moving_data_keeps_the_test_alive() {
-    let seconds = seconds_until_stalled(settings(Transport::Tcp, UPLOAD), |flows, _, _| {
+    let seconds = seconds_until_stalled(settings(TCP, UPLOAD), |flows, _, _| {
         flows[0].add_bytes(LEAST_PROGRESS_BYTES as usize);
     });
     assert_eq!(seconds, NEVER);
@@ -54,14 +55,13 @@ fn moving_data_keeps_the_test_alive() {
 
 #[test]
 fn dripping_single_bytes_is_not_progress() {
-    let seconds =
-        seconds_until_stalled(settings(Transport::Tcp, UPLOAD), |flows, _, _| flows[0].add_bytes(1));
+    let seconds = seconds_until_stalled(settings(TCP, UPLOAD), |flows, _, _| flows[0].add_bytes(1));
     assert_eq!(seconds, 6);
 }
 
 #[test]
 fn one_moving_direction_does_not_hide_a_stuck_one() {
-    let seconds = seconds_until_stalled(settings(Transport::Tcp, Traffic::BothWays), |flows, _, _| {
+    let seconds = seconds_until_stalled(settings(TCP, Traffic::BothWays), |flows, _, _| {
         flows[1].add_bytes(1_000_000);
     });
     assert_eq!(seconds, 6);
@@ -87,6 +87,6 @@ fn slow_udp_gets_time_for_several_packets() {
 
 #[test]
 fn time_after_the_test_is_not_watched() {
-    let short = TestSettings { duration_secs: 3, ..settings(Transport::Tcp, UPLOAD) };
+    let short = TestSettings { duration_secs: 3, ..settings(TCP, UPLOAD) };
     assert_eq!(seconds_until_stalled(short, |_, _, _| {}), NEVER);
 }

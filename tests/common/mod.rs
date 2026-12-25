@@ -7,8 +7,11 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use gale_speed::connection::Control;
-use gale_speed::protocol::{self, Join, Message, RESPONSE_LENGTH, Response};
-use gale_speed::settings::{Direction, TestSettings, Traffic, Transport, UdpSettings};
+use gale_speed::key::{KEY_VARIABLE, PROOF_LENGTH};
+use gale_speed::protocol::{
+    self, Access, Join, Message, NONCE_LENGTH, OPENING_LENGTH, REQUEST_LENGTH, RESPONSE_LENGTH, Response,
+};
+use gale_speed::settings::{Direction, TcpSettings, TestSettings, Traffic, Transport, UdpSettings};
 use gale_speed::udp::datagram::hello;
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_gale-speed");
@@ -22,21 +25,27 @@ pub struct RunningServer {
 
 impl RunningServer {
     pub fn start() -> Self {
-        Self::start_with("127.0.0.1", Stdio::null())
+        Self::start_with("127.0.0.1", &[], Stdio::null())
     }
 
     /// The log goes to a pipe that stays open and is never read.
     pub fn start_with_unread_log() -> Self {
-        Self::start_with("127.0.0.1", Stdio::piped())
+        Self::start_with("127.0.0.1", &[], Stdio::piped())
     }
 
     pub fn start_on(address: &str) -> Self {
-        Self::start_with(address, Stdio::null())
+        Self::start_with(address, &[], Stdio::null())
     }
 
-    fn start_with(address: &str, log: Stdio) -> Self {
+    pub fn start_with_options(options: &[&str]) -> Self {
+        Self::start_with("127.0.0.1", options, Stdio::null())
+    }
+
+    fn start_with(address: &str, options: &[&str], log: Stdio) -> Self {
         let mut process = Command::new(PROGRAM)
             .args(["server", "--bind", address, "--port", "0"])
+            .args(options)
+            .env_remove(KEY_VARIABLE)
             .stdout(Stdio::piped())
             .stderr(log)
             .spawn()
@@ -129,7 +138,7 @@ impl Drop for RunningServer {
 pub fn client_command(server: SocketAddr, options: &[&str]) -> Command {
     let mut command = Command::new(PROGRAM);
     command.args(["client", &server.ip().to_string(), "--port", &server.port().to_string()]);
-    command.args(options).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.env_remove(KEY_VARIABLE).args(options).stdout(Stdio::piped()).stderr(Stdio::piped());
     command
 }
 
@@ -164,7 +173,7 @@ pub fn stderr(output: &Output) -> String {
 
 pub fn tcp_upload(duration_secs: u16) -> TestSettings {
     TestSettings {
-        transport: Transport::Tcp,
+        transport: Transport::Tcp(TcpSettings::default()),
         traffic: Traffic::OneWay(Direction::Upload),
         duration_secs,
         omit_secs: 0,
@@ -177,9 +186,38 @@ pub fn udp_upload(payload_bytes: u16, duration_secs: u16) -> TestSettings {
     TestSettings { transport: Transport::Udp(udp), ..tcp_upload(duration_secs) }
 }
 
-pub fn request(mut stream: &TcpStream, settings: &TestSettings) -> Response {
-    stream.write_all(&protocol::encode_request(settings)).unwrap();
-    read_response(stream)
+/// Goes through the whole handshake with a server that needs no key.
+pub fn request(stream: &TcpStream, settings: &TestSettings) -> Response {
+    request_with_proof(stream, settings, [0; PROOF_LENGTH])
+}
+
+pub fn request_with_proof(
+    mut stream: &TcpStream,
+    settings: &TestSettings,
+    proof: [u8; PROOF_LENGTH],
+) -> Response {
+    stream.write_all(&protocol::encode_test_opening()).unwrap();
+    assert!(matches!(read_response(stream), Response::Welcome(_)));
+    read_array::<NONCE_LENGTH>(stream);
+    let request = protocol::encode_request(settings);
+    stream.write_all(&[&request[..], &[0; NONCE_LENGTH], &proof].concat()).unwrap();
+    let response = read_response(stream);
+    if let Response::Accepted { .. } = response {
+        read_array::<PROOF_LENGTH>(stream);
+    }
+    response
+}
+
+/// Plays a server without a key that accepts whatever the client asks for.
+pub fn accept_client(mut stream: &TcpStream, access: Access, token: u64) {
+    read_array::<OPENING_LENGTH>(stream);
+    let mut greeting = protocol::encode_response(Response::Welcome(access));
+    greeting.extend([0; NONCE_LENGTH]);
+    stream.write_all(&greeting).unwrap();
+    read_array::<{ REQUEST_LENGTH + NONCE_LENGTH + PROOF_LENGTH }>(stream);
+    let mut acceptance = protocol::encode_response(Response::Accepted { token });
+    acceptance.extend([0; PROOF_LENGTH]);
+    stream.write_all(&acceptance).unwrap();
 }
 
 pub fn read_response(stream: &TcpStream) -> Response {
@@ -189,7 +227,7 @@ pub fn read_response(stream: &TcpStream) -> Response {
 pub fn accepted_token(response: Response) -> u64 {
     match response {
         Response::Accepted { token } => token,
-        Response::Rejected(rejection) => panic!("rejected: {rejection}"),
+        other => panic!("not accepted: {other:?}"),
     }
 }
 

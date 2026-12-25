@@ -1,11 +1,11 @@
 use super::*;
 use crate::flow::Side;
-use crate::settings::{TestSettings, Traffic, Transport};
+use crate::settings::{TcpSettings, TestSettings, Traffic, Transport};
 
 /// Runs a flow of two seconds and moves 125 bytes before each of the given moments.
 fn intervals_after_ticks(omit_secs: u8, ticks_millis: &[u64]) -> Vec<Interval> {
     let settings = TestSettings {
-        transport: Transport::Tcp,
+        transport: Transport::Tcp(TcpSettings::default()),
         traffic: Traffic::OneWay(Direction::Upload),
         duration_secs: 2 - u16::from(omit_secs),
         omit_secs,

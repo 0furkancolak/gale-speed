@@ -1,0 +1,33 @@
+Usage:
+  gale-speed --version
+  gale-speed server [--bind ADDRESS] [--port PORT] [--key-file FILE]
+                   [--max-wait SECONDS] [--max-duration SECONDS]
+  gale-speed client HOST [--port PORT] [--key-file FILE]
+                   [--direction each|upload|download|both]
+                   [--duration SECONDS] [--omit SECONDS] [--parallel STREAMS]
+                   [--udp [--rate RATE] [--payload BYTES]] [--json]
+
+Server options:
+  --bind ADDRESS       address to listen on (default 127.0.0.1, all: 0.0.0.0)
+  --port PORT          TCP and UDP port (default 5210, 0 picks a free one)
+  --max-wait SECONDS   how long a client may wait in the queue, 0 to 3600 (default 60)
+  --max-duration SECONDS
+                       longest test a client may ask for, 1 to 360 (default 360)
+
+Client options:
+  --port PORT          port of the server (default 5210)
+  --direction WAY      each: upload, then download (default)
+                       upload, download: only this one
+                       both: upload and download at the same time
+  --duration SECONDS   measured time of each test, 1 to 300 (default 10)
+  --omit SECONDS       extra time before it that is not counted, 0 to 60 (default 0)
+  --parallel STREAMS   TCP streams per direction, 1 to 16 (default 1)
+  --udp                measure UDP loss, reordering and jitter instead of TCP speed
+  --rate RATE          UDP target in bits per second, such as 500K, 20M, 1G (default 10M)
+  --payload BYTES      UDP payload size, 64 to 8972 (default 1200)
+  --json               print one JSON document at the end instead of text
+
+Shared key:
+  --key-file FILE      file with a key that only server and clients know. The file must
+                       not be readable by other users. The GALE_SPEED_KEY variable works
+                       too. A server with a key refuses clients without it.

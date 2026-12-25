@@ -2,12 +2,16 @@ use super::*;
 
 fn tcp_test(duration_secs: u16) -> TestSettings {
     TestSettings {
-        transport: Transport::Tcp,
+        transport: Transport::Tcp(TcpSettings::default()),
         traffic: Traffic::OneWay(Direction::Upload),
         duration_secs,
         omit_secs: 0,
         parallel: 1,
     }
+}
+
+fn tcp_with(tcp: TcpSettings) -> TestSettings {
+    TestSettings { transport: Transport::Tcp(tcp), ..tcp_test(1) }
 }
 
 fn udp_test(rate_bps: u64, payload_bytes: u16) -> TestSettings {
@@ -29,7 +33,13 @@ fn rejects_values_outside_the_limits() {
         TestSettings { omit_secs: 61, ..tcp_test(1) },
         TestSettings { parallel: 0, ..tcp_test(1) },
         TestSettings { parallel: 17, ..tcp_test(1) },
-        TestSettings { parallel: 2, ..udp_test(1_000_000, 1200) },
+        tcp_with(TcpSettings { rate_bps: Some(9_999), ..TcpSettings::default() }),
+        tcp_with(TcpSettings { buffer_bytes: Some(4095), ..TcpSettings::default() }),
+        tcp_with(TcpSettings { amount_bytes: Some(0), ..TcpSettings::default() }),
+        TestSettings {
+            omit_secs: 1,
+            ..tcp_with(TcpSettings { amount_bytes: Some(1), ..TcpSettings::default() })
+        },
         udp_test(9_999, 1200),
         udp_test(10_000_000_001, 1200),
         udp_test(1_000_000, 63),
@@ -44,4 +54,11 @@ fn omitted_time_is_added_to_the_measured_time() {
     let settings = TestSettings { omit_secs: 2, ..tcp_test(5) };
     assert_eq!(settings.duration(), Duration::from_secs(5));
     assert_eq!(settings.total(), Duration::from_secs(7));
+}
+
+#[test]
+fn shares_add_up_to_the_total() {
+    let shares: Vec<u64> = (0..3).map(|index| share(11, 3, index)).collect();
+    assert_eq!(shares, [4, 4, 3]);
+    assert_eq!((0..16).map(|index| share(u64::MAX, 16, index)).sum::<u64>(), u64::MAX);
 }

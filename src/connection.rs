@@ -54,6 +54,17 @@ pub fn read_message<const LENGTH: usize>(
     Ok(message)
 }
 
+/// Waits one poll interval and fails when the peer, which has nothing to say now, left or
+/// spoke anyway.
+pub fn expect_waiting_peer(stream: &TcpStream) -> Result<()> {
+    match stream.peek(&mut [0]) {
+        Ok(0) => Err(Error::Disconnected),
+        Ok(_) => Err(Error::InvalidMessage("not expected before the test starts")),
+        Err(error) if is_retryable(&error) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Sleeps until `wake_at`, but never longer than one poll interval.
 pub fn sleep_towards(wake_at: Instant) {
     let remaining = wake_at.saturating_duration_since(Instant::now());

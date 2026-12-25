@@ -1,9 +1,19 @@
 use std::hash::{BuildHasher, Hasher, RandomState};
 
+use crate::error::{Error, Result};
+use crate::handshake::Nonce;
+
 /// A value other hosts cannot guess, taken from the random keys the standard library
 /// already gets from the operating system.
 pub fn session_token() -> u64 {
     RandomState::new().build_hasher().finish()
+}
+
+/// Random bytes good enough for cryptography.
+pub fn nonce() -> Result<Nonce> {
+    let mut bytes = Nonce::default();
+    getrandom::fill(&mut bytes).map_err(|_| Error::Randomness)?;
+    Ok(bytes)
 }
 
 /// Filler that links with built-in compression cannot shrink.

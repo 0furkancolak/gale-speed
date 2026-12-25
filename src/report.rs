@@ -12,7 +12,7 @@ mod json;
 mod text;
 
 pub use json::{failure, success};
-pub use text::{heading, interval_line, summary};
+pub use text::{heading, interval_line, queue_line, summary};
 
 pub struct TestReport {
     pub settings: TestSettings,

@@ -235,7 +235,8 @@ impl<'a> Exchange<'a> {
             Message::Pong(id) => self.pinger.record_pong(id, Instant::now()),
             Message::StreamReport { direction, index, bytes } => {
                 self.flow(direction, Role::Sender)?;
-                let is_expected = self.settings.transport == Transport::Tcp && index < self.settings.parallel;
+                let is_expected =
+                    matches!(self.settings.transport, Transport::Tcp(_)) && index < self.settings.parallel;
                 let is_first = self.results.stream_bytes.insert((direction, index), bytes).is_none();
                 require(is_expected && is_first, "unexpected stream report")
             }
@@ -267,7 +268,7 @@ impl<'a> Exchange<'a> {
     fn is_complete(&self) -> bool {
         let directions = self.flows.len();
         match self.settings.transport {
-            Transport::Tcp => {
+            Transport::Tcp(_) => {
                 self.results.stream_bytes.len() == directions * usize::from(self.settings.parallel)
             }
             Transport::Udp(_) => self.results.udp.len() == directions,

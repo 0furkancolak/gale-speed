@@ -1,4 +1,5 @@
 use super::*;
+use crate::settings::{Direction, TcpSettings, Traffic, Transport, UdpSettings};
 
 fn parse_line(line: &str) -> Result<Command, String> {
     parse(line.split_whitespace().map(OsString::from))
@@ -13,26 +14,39 @@ fn parse_client_line(line: &str) -> ClientOptions {
 
 #[test]
 fn server_listens_on_loopback_by_default() {
-    let expected = ServerOptions { bind: Ipv4Addr::LOCALHOST.into(), port: DEFAULT_PORT };
+    let expected =
+        ServerOptions { bind: Ipv4Addr::LOCALHOST.into(), port: DEFAULT_PORT, ..ServerOptions::default() };
     assert_eq!(parse_line("server"), Ok(Command::Server(expected)));
 }
 
 #[test]
 fn server_accepts_an_address_and_a_port() {
-    let expected = ServerOptions { bind: "::1".parse().unwrap(), port: 0 };
+    let expected = ServerOptions { bind: "::1".parse().unwrap(), port: 0, ..ServerOptions::default() };
     assert_eq!(parse_line("server --bind ::1 --port 0"), Ok(Command::Server(expected)));
+}
+
+#[test]
+fn server_reads_its_limits_and_the_key_file() {
+    let line = "server --max-wait 0 --max-duration 30 --key-file /etc/key";
+    let expected = ServerOptions {
+        max_wait: Duration::ZERO,
+        max_duration: Duration::from_secs(30),
+        key_file: Some("/etc/key".into()),
+        ..ServerOptions::default()
+    };
+    assert_eq!(parse_line(line), Ok(Command::Server(expected)));
 }
 
 #[test]
 fn client_defaults_to_tcp_in_one_direction_after_the_other() {
     let options = parse_client_line("client example");
-    assert_eq!(options.host, "example");
-    assert_eq!(options.transport, Transport::Tcp);
-    assert_eq!(options.duration_secs, DEFAULT_DURATION_SECS);
-    assert_eq!((options.omit_secs, options.parallel), (0, 1));
+    assert_eq!(options.target.host, "example");
+    assert_eq!(options.plan.transport, Transport::Tcp(TcpSettings::default()));
+    assert_eq!(options.plan.duration_secs, DEFAULT_DURATION_SECS);
+    assert_eq!((options.plan.omit_secs, options.plan.parallel), (0, 1));
     assert_eq!(options.output, OutputFormat::Text);
     assert_eq!(
-        options.direction.tests(),
+        options.plan.direction.tests(),
         [Traffic::OneWay(Direction::Upload), Traffic::OneWay(Direction::Download)]
     );
 }
@@ -42,17 +56,17 @@ fn client_reads_udp_options() {
     let options =
         parse_client_line("client --udp --rate 20m --payload 500 --duration 3 --direction download host");
     let expected = Transport::Udp(UdpSettings { rate_bps: 20_000_000, payload_bytes: 500 });
-    assert_eq!(options.transport, expected);
-    assert_eq!(options.duration_secs, 3);
-    assert_eq!(options.direction, DirectionChoice::Download);
+    assert_eq!(options.plan.transport, expected);
+    assert_eq!(options.plan.duration_secs, 3);
+    assert_eq!(options.plan.direction, DirectionChoice::Download);
 }
 
 #[test]
 fn client_reads_load_and_output_options() {
     let options = parse_client_line("client host --parallel 4 --omit 2 --json --direction both");
-    assert_eq!((options.parallel, options.omit_secs), (4, 2));
+    assert_eq!((options.plan.parallel, options.plan.omit_secs), (4, 2));
     assert_eq!(options.output, OutputFormat::Json);
-    assert_eq!(options.direction.tests(), [Traffic::BothWays]);
+    assert_eq!(options.plan.direction.tests(), [Traffic::BothWays]);
 }
 
 #[test]
@@ -68,6 +82,11 @@ fn broken_command_lines_are_refused() {
         "server --bind nowhere",
         "server --port 70000",
         "server extra",
+        "server --max-wait 3601",
+        "server --max-duration 0",
+        "server --max-duration 361",
+        "server --key-file",
+        "client host --key secret",
         "client",
         "client host other",
         "client host --port",
