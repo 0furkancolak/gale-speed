@@ -3,8 +3,10 @@
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
-use crate::cli::{ClientOptions, OutputFormat};
+use crate::assessment::Assessment;
+use crate::cli::{ClientOptions, OutputFormat, Target};
 use crate::connection::{Control, POLL_INTERVAL, send_message};
+use crate::display::{Display, Event, Lines, Silence, print_line, print_lines};
 use crate::error::{Error, Result};
 use crate::flow::Side;
 use crate::key::Key;
@@ -12,6 +14,7 @@ use crate::latency::Pinger;
 use crate::progress::Progress;
 use crate::protocol::{self, Join, Message};
 use crate::report::{self, TestReport};
+use crate::screen;
 use crate::session::{self, Media};
 use crate::settings::{TestSettings, Transport, UdpSettings};
 use crate::tcp::DataStream;
@@ -26,37 +29,59 @@ const START_LIMIT: Duration = Duration::from_secs(10);
 
 pub fn run(options: &ClientOptions, output: &mut dyn Write) -> Result<()> {
     match options.output {
-        OutputFormat::Text => run_tests(options, output).map(|_| ()),
+        OutputFormat::Automatic if screen::is_available() => run_on_screen(options, output),
+        OutputFormat::Automatic | OutputFormat::Lines => run_with_lines(options, output),
         OutputFormat::Json => run_for_json(options, output),
     }
 }
 
+fn run_with_lines(options: &ClientOptions, output: &mut dyn Write) -> Result<()> {
+    let reports = run_tests(options, &mut Lines::new(output))?;
+    print_assessment(&reports, output)
+}
+
+/// The screen vanishes at the end, so the results are printed after it.
+fn run_on_screen(options: &ClientOptions, output: &mut dyn Write) -> Result<()> {
+    let work_options = options.clone();
+    let reports = screen::run(move |display| run_tests(&work_options, display))?;
+    for report in &reports {
+        print_line(output, &report::heading(&report.settings, report.server))?;
+        print_lines(output, &report::summary(report))?;
+    }
+    print_assessment(&reports, output)
+}
+
+fn print_assessment(reports: &[TestReport], output: &mut dyn Write) -> Result<()> {
+    print_lines(output, &report::assessment_lines(Assessment::of(reports).as_ref()))
+}
+
 fn run_for_json(options: &ClientOptions, output: &mut dyn Write) -> Result<()> {
-    let outcome = run_tests(options, &mut io::sink());
+    let outcome = run_tests(options, &mut Silence);
     let document = match &outcome {
-        Ok(reports) => report::success(reports),
+        Ok(reports) => report::success(reports, Assessment::of(reports).as_ref()),
         Err(error) => report::failure(&error.to_string()),
     };
     print_line(output, &document.to_string())?;
     outcome.map(|_| ())
 }
 
-fn run_tests(options: &ClientOptions, output: &mut dyn Write) -> Result<Vec<TestReport>> {
+fn run_tests(options: &ClientOptions, display: &mut dyn Display) -> Result<Vec<TestReport>> {
     let key = Key::load(options.target.key_file.as_deref()).map_err(Error::Key)?;
     let tests = options.plan.direction.tests().iter();
-    tests.map(|&traffic| run_test(options, key.as_ref(), options.plan.settings(traffic), output)).collect()
+    tests
+        .map(|&traffic| run_test(&options.target, key.as_ref(), options.plan.settings(traffic), display))
+        .collect()
 }
 
 fn run_test(
-    options: &ClientOptions,
+    target: &Target,
     key: Option<&Key>,
     settings: TestSettings,
-    output: &mut dyn Write,
+    display: &mut dyn Display,
 ) -> Result<TestReport> {
-    let on_queued = &mut |position| print_line(output, &report::queue_line(position));
-    let Admitted { stream, server, token } =
-        connect::request_test(&options.target, key, &settings, on_queued)?;
-    print_line(output, &report::heading(&settings, server))?;
+    let on_queued = &mut |position| display.show(Event::Queued(position));
+    let Admitted { stream, server, token } = connect::request_test(target, key, &settings, on_queued)?;
+    display.show(Event::Started { settings, server })?;
 
     let mut control = Control::new(stream)?;
     let mut pinger = Pinger::default();
@@ -66,8 +91,8 @@ fn run_test(
 
     let mut intervals = Vec::new();
     let mut on_progress = |progress: Progress| {
+        display.show(Event::Progress(&progress))?;
         if let Progress::Interval(interval) = progress {
-            print_line(output, &report::interval_line(&settings, &interval))?;
             intervals.push(interval);
         }
         Ok(())
@@ -81,7 +106,7 @@ fn run_test(
         loaded_latency: pinger.loaded(),
         results,
     };
-    report::summary(&report).iter().try_for_each(|line| print_line(output, line))?;
+    display.show(Event::Finished(&report))?;
     Ok(report)
 }
 
@@ -160,8 +185,4 @@ fn await_start(
         }
     }
     Err(timeout)
-}
-
-fn print_line(output: &mut dyn Write, line: &str) -> Result<()> {
-    writeln!(output, "{line}").map_err(Error::Output)
 }

@@ -6,7 +6,7 @@ Usage:
                    [--direction each|upload|download|both]
                    [--time SECONDS] [--omit SECONDS] [--bytes AMOUNT]
                    [--parallel STREAMS] [--rate RATE] [--buffer BYTES]
-                   [--udp [--payload BYTES]] [--json]
+                   [--udp [--payload BYTES]] [--plain | --json]
 
 Server options:
   --bind ADDRESS       address to listen on (default 127.0.0.1, all: 0.0.0.0)
@@ -30,6 +30,7 @@ Client options:
                        (default: 10M for UDP, no limit for TCP)
   --buffer BYTES       size of the TCP socket buffers, 4K to 64M (default: system)
   --payload BYTES      UDP payload size, 64 to 8972 (default 1200)
+  --plain              print lines instead of the live screen
   --json               print one JSON document at the end instead of text
 
 Shared key:

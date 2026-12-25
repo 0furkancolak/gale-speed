@@ -3,7 +3,7 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread;
 use std::time::SystemTime;
 
-use super::timestamp::utc;
+use crate::timestamp::utc;
 
 #[cfg(test)]
 mod tests;

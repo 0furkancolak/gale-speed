@@ -57,7 +57,9 @@ pub struct ClientOptions {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputFormat {
-    Text,
+    /// The live screen where there is a terminal for it, otherwise lines.
+    Automatic,
+    Lines,
     Json,
 }
 
@@ -111,9 +113,10 @@ fn parse_server(mut rest: Arguments) -> Result<ServerOptions, String> {
 fn parse_client(mut rest: Arguments) -> Result<ClientOptions, String> {
     let mut plan = PlanFlags::new();
     let mut target = TargetFlags::new();
-    let mut output = OutputFormat::Text;
+    let mut output = OutputFormat::Automatic;
     while let Some(argument) = rest.next() {
         match argument.as_str() {
+            "--plain" => output = OutputFormat::Lines,
             "--json" => output = OutputFormat::Json,
             _ if plan.accept(&argument, &mut rest)? => {}
             _ => target.accept(argument, &mut rest)?,

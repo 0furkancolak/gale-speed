@@ -20,6 +20,11 @@ impl Json {
     pub fn text(value: impl ToString) -> Self {
         Self::Text(value.to_string())
     }
+
+    /// Three decimals are finer than any of the measurements.
+    pub fn rounded(value: f64) -> Self {
+        Self::Number((value * 1000.0).round() / 1000.0)
+    }
 }
 
 impl fmt::Display for Json {

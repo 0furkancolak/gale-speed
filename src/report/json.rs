@@ -1,6 +1,8 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
+use super::assessment::assessment_json;
 use super::{TestReport, millis};
+use crate::assessment::Assessment;
 use crate::format::{bits_per_second, percentage};
 use crate::json::Json;
 use crate::latency::LatencySummary;
@@ -8,21 +10,26 @@ use crate::progress::Interval;
 use crate::protocol::{SenderStats, TcpReport, UdpReport};
 use crate::session::results::{total_senders, total_tcp, total_udp};
 use crate::settings::{Direction, Transport, UdpSettings};
+use crate::timestamp::utc;
 
-pub fn success(reports: &[TestReport]) -> Json {
-    document("tests", Json::List(reports.iter().map(test).collect()))
+pub fn success(reports: &[TestReport], assessment: Option<&Assessment>) -> Json {
+    document(vec![
+        ("assessment", assessment_json(assessment)),
+        ("tests", Json::List(reports.iter().map(test).collect())),
+    ])
 }
 
 pub fn failure(message: &str) -> Json {
-    document("error", Json::text(message))
+    document(vec![("error", Json::text(message))])
 }
 
-fn document(name: &'static str, content: Json) -> Json {
-    Json::Object(vec![
+fn document(content: Vec<(&'static str, Json)>) -> Json {
+    let origin = [
         ("program", Json::text(env!("CARGO_PKG_NAME"))),
         ("version", Json::text(env!("CARGO_PKG_VERSION"))),
-        (name, content),
-    ])
+        ("time", Json::text(utc(SystemTime::now()))),
+    ];
+    Json::Object(origin.into_iter().chain(content).collect())
 }
 
 fn test(report: &TestReport) -> Json {
@@ -82,10 +89,10 @@ fn tcp_result(report: &TestReport, direction: Direction) -> Json {
 fn tcp_members(measured: TcpReport, sender: SenderStats) -> Vec<(&'static str, Json)> {
     vec![
         ("bytes", Json::Integer(measured.arrived)),
-        ("seconds", rounded(measured.elapsed.as_secs_f64())),
+        ("seconds", Json::rounded(measured.elapsed.as_secs_f64())),
         rate(measured.timed, measured.elapsed),
         ("retransmits", sender.retransmits.map_or(Json::Null, Json::Integer)),
-        ("rtt_ms", sender.round_trip.map_or(Json::Null, |time| rounded(millis(time)))),
+        ("rtt_ms", sender.round_trip.map_or(Json::Null, |time| Json::rounded(millis(time)))),
     ]
 }
 
@@ -108,10 +115,10 @@ fn udp_members(udp: UdpSettings, measured: &UdpReport, duration: Duration) -> Ve
         ("packets_sent", Json::Integer(sent)),
         ("packets_received", Json::Integer(measured.received)),
         ("packets_lost", Json::Integer(measured.lost)),
-        ("lost_percent", rounded(percentage(measured.lost, sent))),
+        ("lost_percent", Json::rounded(percentage(measured.lost, sent))),
         ("packets_reordered", Json::Integer(measured.reordered)),
         ("packets_duplicated", Json::Integer(measured.duplicates)),
-        ("jitter_ms", rounded(millis(measured.jitter))),
+        ("jitter_ms", Json::rounded(millis(measured.jitter))),
     ]
 }
 
@@ -128,18 +135,18 @@ fn latency_summary(latency: Option<LatencySummary>) -> Json {
     };
     Json::Object(vec![
         ("samples", Json::Integer(latency.samples as u64)),
-        ("min_ms", rounded(millis(latency.min))),
-        ("average_ms", rounded(millis(latency.average))),
-        ("p95_ms", rounded(millis(latency.p95))),
-        ("variation_ms", rounded(millis(latency.variation))),
+        ("min_ms", Json::rounded(millis(latency.min))),
+        ("average_ms", Json::rounded(millis(latency.average))),
+        ("p95_ms", Json::rounded(millis(latency.p95))),
+        ("variation_ms", Json::rounded(millis(latency.variation))),
     ])
 }
 
 fn interval(interval: &Interval) -> Json {
     Json::Object(vec![
         ("direction", Json::text(interval.direction)),
-        ("from_seconds", rounded(interval.from.as_secs_f64())),
-        ("to_seconds", rounded(interval.to.as_secs_f64())),
+        ("from_seconds", Json::rounded(interval.from.as_secs_f64())),
+        ("to_seconds", Json::rounded(interval.to.as_secs_f64())),
         ("bytes", Json::Integer(interval.bytes)),
         rate(interval.bytes, interval.to - interval.from),
         ("omitted", Json::Bool(interval.is_omitted)),
@@ -148,9 +155,4 @@ fn interval(interval: &Interval) -> Json {
 
 fn rate(bytes: u64, duration: Duration) -> (&'static str, Json) {
     ("bits_per_second", Json::Number(bits_per_second(bytes, duration).round()))
-}
-
-/// Three decimals are finer than any of these measurements.
-fn rounded(value: f64) -> Json {
-    Json::Number((value * 1000.0).round() / 1000.0)
 }

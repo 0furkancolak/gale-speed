@@ -30,7 +30,6 @@ mod joins;
 mod log;
 mod queue;
 mod slot;
-mod timestamp;
 
 /// Leaves room for handshakes next to a test with 16 streams in both directions.
 const MAX_CONNECTIONS: usize = 64;

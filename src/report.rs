@@ -8,9 +8,11 @@ use crate::progress::Interval;
 use crate::session::results::Results;
 use crate::settings::{Direction, TestSettings};
 
+mod assessment;
 mod json;
 mod text;
 
+pub use assessment::assessment_lines;
 pub use json::{failure, success};
 pub use text::{heading, interval_line, queue_line, summary};
 
@@ -23,11 +25,11 @@ pub struct TestReport {
     pub results: Results,
 }
 
-fn millis(duration: Duration) -> f64 {
+pub fn millis(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1000.0
 }
 
-fn title(direction: Direction) -> &'static str {
+pub fn title(direction: Direction) -> &'static str {
     match direction {
         Direction::Upload => "Upload",
         Direction::Download => "Download",

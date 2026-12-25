@@ -19,6 +19,8 @@ pub enum Error {
     Stalled,
     /// The other side ended the test and said why.
     Aborted(AbortReason),
+    /// The user has seen enough.
+    Cancelled,
     /// The server refused to run the test.
     Rejected(Rejection),
     Resolve {
@@ -54,6 +56,7 @@ impl fmt::Display for Error {
             ),
             Self::Stalled => write!(f, "{}", AbortReason::Stalled),
             Self::Aborted(reason) => write!(f, "the server ended the test: {reason}"),
+            Self::Cancelled => f.write_str("stopped before the end"),
             Self::Rejected(rejection) => write!(f, "the server refused the test: {rejection}"),
             Self::Resolve { host, source } => write!(f, "cannot resolve {host}: {source}"),
             Self::Connect { host, source } => write!(f, "cannot connect to {host}: {source}"),

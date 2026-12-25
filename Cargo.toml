@@ -8,6 +8,7 @@ description = "Measures TCP throughput and UDP loss, reordering and jitter betwe
 [dependencies]
 getrandom = "0.4"
 hmac = "0.13"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 sha2 = "0.11"
 socket2 = "0.6"
 # Young and rarely used, so its source was read before it was added and the version is fixed.

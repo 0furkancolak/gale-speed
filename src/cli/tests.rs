@@ -44,7 +44,7 @@ fn client_defaults_to_tcp_in_one_direction_after_the_other() {
     assert_eq!(options.plan.transport, Transport::Tcp(TcpSettings::default()));
     assert_eq!(options.plan.duration_secs, DEFAULT_DURATION_SECS);
     assert_eq!((options.plan.omit_secs, options.plan.parallel), (0, 1));
-    assert_eq!(options.output, OutputFormat::Text);
+    assert_eq!(options.output, OutputFormat::Automatic);
     assert_eq!(
         options.plan.direction.tests(),
         [Traffic::OneWay(Direction::Upload), Traffic::OneWay(Direction::Download)]
@@ -67,6 +67,11 @@ fn client_reads_load_and_output_options() {
     assert_eq!((options.plan.parallel, options.plan.omit_secs), (4, 2));
     assert_eq!(options.output, OutputFormat::Json);
     assert_eq!(options.plan.direction.tests(), [Traffic::BothWays]);
+}
+
+#[test]
+fn lines_can_be_forced() {
+    assert_eq!(parse_client_line("client host --plain").output, OutputFormat::Lines);
 }
 
 #[test]
