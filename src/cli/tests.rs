@@ -136,6 +136,16 @@ fn broken_command_lines_are_refused() {
         "ping host --udp",
         "mtu",
         "mtu host --time 5",
+        "monitor host",
+        "monitor --csv file",
+        "monitor host --csv file --every 0",
+        "monitor host --csv file --count 0",
+        "monitor host --csv file --json",
+        "history host",
+        "history --limit 0",
+        "compare 1",
+        "compare 1 2 3",
+        "compare --all",
         "client host --udp --rate 1",
         "client host --udp --rate K",
         "client host --udp --rate 1.5M",
@@ -170,4 +180,19 @@ fn checks_read_their_options() {
     assert_eq!((options.target.port, options.duration_secs()), (9, 2));
     let target = Target { host: "host".to_owned(), port: DEFAULT_PORT, key_file: Some("k".into()) };
     assert_eq!(parse_line("mtu host --key-file k"), Ok(Command::PathMtu(target)));
+}
+
+#[test]
+fn record_commands_read_their_options() {
+    let Ok(Command::Monitor(options)) = parse_line("monitor host --csv f --every 60 --count 2 --udp") else {
+        panic!("not understood");
+    };
+    assert_eq!((options.every, options.count), (Duration::from_secs(60), Some(2)));
+    assert_eq!((options.csv, options.plan.duration_secs), (PathBuf::from("f"), 3));
+    assert_eq!(parse_line("history"), Ok(Command::History(HistoryOptions { limit: 20 })));
+    assert_eq!(parse_line("compare"), Ok(Command::Compare(Comparison::LastTwo)));
+    let chosen = Comparison::Chosen("1".to_owned(), "b.json".to_owned());
+    assert_eq!(parse_line("compare 1 b.json"), Ok(Command::Compare(chosen)));
+    assert_eq!(parse_client_line("client host").storage, Storage::Discard);
+    assert_eq!(parse_client_line("client host --save").storage, Storage::Save);
 }

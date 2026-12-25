@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
 use crate::assessment::Assessment;
-use crate::cli::{ClientOptions, OutputFormat, Target};
+use crate::cli::{ClientOptions, OutputFormat, Storage, Target, TestPlan};
 use crate::connection::{Control, POLL_INTERVAL, send_message};
 use crate::display::{Display, Event, Lines, Silence, print_line, print_lines};
 use crate::error::{Error, Result};
@@ -17,6 +17,7 @@ use crate::report::{self, TestReport};
 use crate::screen;
 use crate::session::{self, Media};
 use crate::settings::{TestSettings, Transport, UdpSettings};
+use crate::storage;
 use crate::tcp::DataStream;
 use crate::udp::{Ends, UdpChannel, connect_client_socket};
 pub use checks::{path_mtu, ping};
@@ -38,45 +39,53 @@ pub fn run(options: &ClientOptions, output: &mut dyn Write) -> Result<()> {
 }
 
 fn run_with_lines(options: &ClientOptions, output: &mut dyn Write) -> Result<()> {
-    let reports = run_tests(options, &mut Lines::new(output))?;
-    print_assessment(&reports, output)
+    let reports = run_tests(&options.target, &options.plan, &mut Lines::new(output))?;
+    conclude(options, &reports, output)
 }
 
 /// The screen vanishes at the end, so the results are printed after it.
 fn run_on_screen(options: &ClientOptions, output: &mut dyn Write) -> Result<()> {
-    let work_options = options.clone();
-    let reports = screen::run(move |display| run_tests(&work_options, display))?;
+    let (target, plan) = (options.target.clone(), options.plan.clone());
+    let reports = screen::run(move |display| run_tests(&target, &plan, display))?;
     for report in &reports {
         print_line(output, &report::heading(&report.settings, report.server))?;
         print_lines(output, &report::summary(report))?;
     }
-    print_assessment(&reports, output)
+    conclude(options, &reports, output)
 }
 
-fn print_assessment(reports: &[TestReport], output: &mut dyn Write) -> Result<()> {
-    print_lines(output, &report::assessment_lines(Assessment::of(reports).as_ref()))
+fn conclude(options: &ClientOptions, reports: &[TestReport], output: &mut dyn Write) -> Result<()> {
+    let assessment = Assessment::of(reports);
+    print_lines(output, &report::assessment_lines(assessment.as_ref()))?;
+    if options.storage == Storage::Save {
+        let path = storage::save(&report::success(reports, assessment.as_ref()))?;
+        print_line(output, &format!("Saved as {}", path.display()))?;
+    }
+    Ok(())
 }
 
 fn run_for_json(options: &ClientOptions, output: &mut dyn Write) -> Result<()> {
-    let outcome = run_tests(options, &mut Silence);
+    let outcome = run_tests(&options.target, &options.plan, &mut Silence);
     let document = match &outcome {
         Ok(reports) => report::success(reports, Assessment::of(reports).as_ref()),
         Err(error) => report::failure(&error.to_string()),
     };
     print_line(output, &document.to_string())?;
+    if outcome.is_ok() && options.storage == Storage::Save {
+        storage::save(&document)?;
+    }
     outcome.map(|_| ())
 }
 
-fn load_key(target: &Target) -> Result<Option<Key>> {
+pub fn load_key(target: &Target) -> Result<Option<Key>> {
     Key::load(target.key_file.as_deref()).map_err(Error::Key)
 }
 
-fn run_tests(options: &ClientOptions, display: &mut dyn Display) -> Result<Vec<TestReport>> {
-    let key = load_key(&options.target)?;
-    let tests = options.plan.direction.tests().iter();
-    tests
-        .map(|&traffic| run_test(&options.target, key.as_ref(), options.plan.settings(traffic), display))
-        .collect()
+/// Runs all tests of the plan one after the other.
+pub fn run_tests(target: &Target, plan: &TestPlan, display: &mut dyn Display) -> Result<Vec<TestReport>> {
+    let key = load_key(target)?;
+    let tests = plan.direction.tests().iter();
+    tests.map(|&traffic| run_test(target, key.as_ref(), plan.settings(traffic), display)).collect()
 }
 
 fn run_test(

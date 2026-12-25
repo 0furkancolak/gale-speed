@@ -7,9 +7,14 @@ Usage:
                    [--time SECONDS] [--omit SECONDS] [--bytes AMOUNT]
                    [--parallel STREAMS] [--rate RATE] [--buffer BYTES]
                    [--udp [--payload BYTES]] [--plain | --json]
+                   [--save]
   gale-speed ping HOST [--port PORT] [--key-file FILE] [--count PINGS]
                    [--interval MILLISECONDS]
   gale-speed mtu HOST [--port PORT] [--key-file FILE]
+  gale-speed monitor HOST --csv FILE [--every SECONDS] [--count ROUNDS]
+                   [client options without --plain, --json and --save]
+  gale-speed history [--limit RESULTS]
+  gale-speed compare [BEFORE AFTER]
 
 Server options:
   --bind ADDRESS       address to listen on (default 127.0.0.1, all: 0.0.0.0)
@@ -42,6 +47,18 @@ Checks without test data:
   --interval MILLISECONDS
                        time between two pings, 10 to 10000 (default 200)
   mtu                  largest packet that reaches the server in one piece
+
+Records:
+  --save               keep the result of this client run
+  history              list the kept results with their numbers, newest last
+  --limit RESULTS      how many of them (default 20)
+  compare              show what changed between two results, each a number from the
+                       history or a file. Without arguments the last two
+  monitor              repeat a short test (default 3 seconds) and append it to a file
+  --csv FILE           the file. An existing one is continued
+  --every SECONDS      from the start of one round to the next, 1 to 86400 (default 300)
+  --count ROUNDS       stop after this many rounds (default: until Ctrl-C)
+  GALE_SPEED_DATA_DIR  variable that changes where results are kept
 
 Shared key:
   --key-file FILE      file with a key that only server and clients know. The file must

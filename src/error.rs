@@ -1,5 +1,6 @@
 use std::fmt;
 use std::io;
+use std::path::PathBuf;
 
 use crate::protocol::{AbortReason, Rejection};
 
@@ -40,6 +41,13 @@ pub enum Error {
     UnprovenServer,
     /// The operating system gave no random numbers.
     Randomness,
+    File {
+        path: PathBuf,
+        source: io::Error,
+    },
+    /// The system names no place for the user's data.
+    NoDataDirectory,
+    NoSuchResult(String),
     /// Writing results for the user failed.
     Output(io::Error),
     Network(io::Error),
@@ -65,6 +73,9 @@ impl fmt::Display for Error {
             Self::UnprovenServer => f.write_str("the server could not prove that it knows the key"),
             Self::Randomness => f.write_str("the operating system gave no random numbers"),
             Self::Listen(source) => write!(f, "cannot listen: {source}"),
+            Self::File { path, source } => write!(f, "{}: {source}", path.display()),
+            Self::NoDataDirectory => f.write_str("no place for results is known, set GALE_SPEED_DATA_DIR"),
+            Self::NoSuchResult(problem) => f.write_str(problem),
             Self::Output(source) => write!(f, "cannot write output: {source}"),
             Self::Network(source) => write!(f, "network error: {source}"),
         }

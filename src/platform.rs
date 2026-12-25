@@ -2,6 +2,7 @@
 
 use std::io;
 use std::net::UdpSocket;
+use std::path::PathBuf;
 
 #[cfg(target_os = "linux")]
 mod errors {
@@ -55,4 +56,21 @@ pub fn forbid_fragments(socket: &UdpSocket) -> io::Result<()> {
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn forbid_fragments(_: &UdpSocket) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "not available on this system"))
+}
+
+const DATA_FOLDER: &str = "gale-speed";
+
+/// Where programs keep the data of their user.
+#[cfg(target_os = "macos")]
+pub fn data_directory() -> Option<PathBuf> {
+    Some(std::env::home_dir()?.join("Library/Application Support").join(DATA_FOLDER))
+}
+
+/// Where programs keep the data of their user.
+#[cfg(not(target_os = "macos"))]
+pub fn data_directory() -> Option<PathBuf> {
+    // The specification of this variable tells to ignore relative paths.
+    let chosen = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|path| path.is_absolute());
+    let base = chosen.or_else(|| Some(std::env::home_dir()?.join(".local/share")))?;
+    Some(base.join(DATA_FOLDER))
 }

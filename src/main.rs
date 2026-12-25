@@ -3,7 +3,7 @@ use std::process::ExitCode;
 
 use gale_speed::cli::{self, Command};
 use gale_speed::error::{Error, Result};
-use gale_speed::{client, server};
+use gale_speed::{client, history, monitor, server};
 
 const RUNTIME_FAILURE: u8 = 1;
 const USAGE_FAILURE: u8 = 2;
@@ -32,6 +32,9 @@ fn execute(command: Command) -> Result<()> {
         Command::Version => writeln!(output, "{}", cli::VERSION).map_err(Error::Output),
         Command::Server(options) => server::run(&options, &mut output),
         Command::Client(options) => ignore_closed_reader(client::run(&options, &mut output)),
+        Command::Monitor(options) => ignore_closed_reader(monitor::run(&options, &mut output)),
+        Command::History(options) => ignore_closed_reader(history::list(&options, &mut output)),
+        Command::Compare(comparison) => ignore_closed_reader(history::compare(&comparison, &mut output)),
         Command::Ping(options) => ignore_closed_reader(client::ping(&options, &mut output)),
         Command::PathMtu(target) => ignore_closed_reader(client::path_mtu(&target, &mut output)),
     }

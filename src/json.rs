@@ -1,4 +1,4 @@
-//! Writes JSON. The program never reads any, so this stays small.
+//! Writes JSON with its members in a fixed order. Saved results are read with `serde_json`.
 
 use std::fmt::{self, Write};
 

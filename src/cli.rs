@@ -8,6 +8,7 @@ use std::time::Duration;
 
 pub use ping::PingOptions;
 pub use plan::{DirectionChoice, TestPlan};
+pub use records::{Comparison, HistoryOptions, MonitorOptions};
 pub use target::Target;
 
 use plan::PlanFlags;
@@ -16,6 +17,7 @@ use values::{Arguments, parse_value, parse_within, required};
 
 mod ping;
 mod plan;
+mod records;
 mod target;
 #[cfg(test)]
 mod tests;
@@ -39,6 +41,9 @@ pub enum Command {
     Client(ClientOptions),
     Ping(PingOptions),
     PathMtu(Target),
+    Monitor(MonitorOptions),
+    History(HistoryOptions),
+    Compare(Comparison),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -57,6 +62,14 @@ pub struct ClientOptions {
     pub target: Target,
     pub plan: TestPlan,
     pub output: OutputFormat,
+    pub storage: Storage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Storage {
+    Discard,
+    /// Keep the result for `history` and `compare`.
+    Save,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +94,9 @@ pub fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Command, Strin
         Some("server") => parse_server(remaining).map(Command::Server),
         Some("client") => parse_client(remaining).map(Command::Client),
         Some("ping") => ping::parse(remaining).map(Command::Ping),
+        Some("monitor") => records::parse_monitor(remaining).map(Command::Monitor),
+        Some("history") => records::parse_history(remaining).map(Command::History),
+        Some("compare") => records::parse_comparison(remaining).map(Command::Compare),
         Some("mtu") => parse_target(remaining).map(Command::PathMtu),
         Some(other) => Err(format!("unknown command {other:?}")),
         None => Err("a command is required".to_owned()),
@@ -120,15 +136,17 @@ fn parse_client(mut rest: Arguments) -> Result<ClientOptions, String> {
     let mut plan = PlanFlags::new();
     let mut target = TargetFlags::new();
     let mut output = OutputFormat::Automatic;
+    let mut storage = Storage::Discard;
     while let Some(argument) = rest.next() {
         match argument.as_str() {
+            "--save" => storage = Storage::Save,
             "--plain" => output = OutputFormat::Lines,
             "--json" => output = OutputFormat::Json,
             _ if plan.accept(&argument, &mut rest)? => {}
             _ => target.accept(argument, &mut rest)?,
         }
     }
-    Ok(ClientOptions { target: target.finish()?, plan: plan.finish(DEFAULT_DURATION_SECS)?, output })
+    Ok(ClientOptions { target: target.finish()?, plan: plan.finish(DEFAULT_DURATION_SECS)?, output, storage })
 }
 
 fn parse_target(mut rest: Arguments) -> Result<Target, String> {
