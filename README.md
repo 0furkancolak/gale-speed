@@ -2,14 +2,16 @@
 
 İki makine arasındaki ağın hızını ve kaybını ölçen küçük bir komut satırı programı (küçük iperf3).
 
-- **TCP:** her iki yönde hız, saniyelik ara satırlar ve özet.
+- **TCP:** her iki yönde hız, saniyelik ara satırlar, özet, işletim sisteminin saydığı yeniden iletim ve RTT.
 - **UDP:** belirlenen hedef hızda kayıp, sıra bozulması, yinelenen paket ve jitter.
-- **Gecikme:** hat boştayken ve yük altındayken gidiş dönüş süresi, ikisinin farkıyla birlikte.
-- Paralel TCP akışları, aynı anda iki yön, ilk saniyeleri dışarıda bırakma ve JSON çıktısı.
+- **Gecikme:** hat boştayken ve yük altındayken gidiş dönüş süresi, ikisinin farkı ve bundan çıkan not.
+- **Canlı ekran:** büyük hız değeri, yön başına grafik ve gecikme. Çıktı terminal değilse düz satırlar.
+- Paralel akışlar, aynı anda iki yön, hız hedefi, belirli miktarda veri, paylaşılan anahtar, sunucuda sıra.
+- `ping`, `mtu`, `discover`, `monitor`, `history`, `compare` komutları ve kabuk tamamlama.
 
 ## Çalıştırma
 
-Rust 1.97 ile derlenip denendi (daha eski sürümler denenmedi). Program yalnızca standart kütüphaneyi kullanır; `serde_json` sadece testlerde JSON çıktısını denetler.
+Rust 1.97 ile derlenip denendi (daha eski sürümler denenmedi). Ağ kodu standart kütüphaneyi kullanır; ek kütüphaneler [Bağımlılıklar](#bağımlılıklar) başlığında yazılıdır.
 
 ```sh
 cargo install --path .
@@ -30,51 +32,77 @@ gale-speed client 192.168.1.20                              # TCP, önce gönder
 gale-speed client 192.168.1.20 --direction download         # yalnızca sunucudan istemciye
 gale-speed client 192.168.1.20 --direction both --parallel 4  # aynı anda iki yön, yön başına 4 akış
 gale-speed client 192.168.1.20 --omit 2 --json > sonuc.json   # ilk 2 saniye sayılmaz
-gale-speed client 192.168.1.20 --udp --rate 50M --duration 5
+gale-speed client 192.168.1.20 --udp --rate 50M --time 5 --parallel 4
+gale-speed client 192.168.1.20 --rate 20M                     # TCP, yön başına 20 Mbit/s hedef
+gale-speed client 192.168.1.20 --bytes 500M --save            # 500 MB ulaşınca biter, sonuç saklanır
+gale-speed ping 192.168.1.20                                  # yalnızca gecikme
+gale-speed mtu 192.168.1.20                                   # yol MTU'su
 ```
 
-Aynı makinede (loopback) alınmış gerçek bir çıktı:
+Terminalde canlı ekran açılır; `q`, `Esc` veya `Ctrl-C` ile durdurabilirsiniz. Test bitince ekran kapanır ve özet yazılır. `--plain` ile her zaman düz satır alabilirsiniz.
+
+Aynı makinede (loopback) `--direction both --parallel 2 --plain` ve UDP ile alınmış gerçek bir çıktı:
 
 ```text
-TCP upload and download at the same time with 127.0.0.1:5333, 2 s, 2 parallel streams
-  upload     0.0 -   1.0 s      5.83 GB   46.34 Gbit/s
-  download   0.0 -   1.0 s      6.01 GB   47.80 Gbit/s
-  upload     1.0 -   2.0 s      5.63 GB   45.28 Gbit/s
-  download   1.0 -   2.0 s      5.34 GB   42.97 Gbit/s
+TCP upload and download at the same time with 127.0.0.1:5393, 2 s, 2 parallel streams
+  upload     0.0 -   1.0 s      3.89 GB   31.09 Gbit/s
+  download   0.0 -   1.0 s      4.47 GB   35.77 Gbit/s
+  upload     1.0 -   2.0 s      4.69 GB   37.59 Gbit/s
+  download   1.0 -   2.0 s      4.93 GB   39.43 Gbit/s
   Upload:
-    Stream 1: 5.66 GB received in 2.00 s, 22.64 Gbit/s
-    Stream 2: 5.79 GB received in 2.00 s, 23.16 Gbit/s
-    Summary: 11.45 GB received in 2.00 s, 45.80 Gbit/s
+    Stream 1: 4.02 GB received in 2.00 s, 16.07 Gbit/s, 12 retransmitted, RTT 0.19 ms
+    Stream 2: 4.57 GB received in 2.00 s, 18.26 Gbit/s, 15 retransmitted, RTT 0.17 ms
+    Summary: 8.58 GB received in 2.00 s, 34.33 Gbit/s
+    Sender's system: 27 retransmitted, RTT 0.18 ms
   Download:
-    Stream 1: 5.69 GB received in 2.00 s, 22.75 Gbit/s
-    Stream 2: 5.66 GB received in 2.00 s, 22.65 Gbit/s
-    Summary: 11.35 GB received in 2.00 s, 45.40 Gbit/s
-  Latency idle:       min 0.03, average 0.04, p95 0.14, variation 0.01 ms (20 samples)
-  Latency under load: min 0.02, average 0.06, p95 0.58, variation 0.08 ms (17 samples)
-  Average latency added by the load: +0.02 ms
-UDP upload with 127.0.0.1:5333, 2 s, target 50.00 Mbit/s, 1200 byte packets
-     0.0 -   1.0 s      6.27 MB   50.00 Mbit/s
-     1.0 -   2.0 s      6.22 MB   50.00 Mbit/s
+    Stream 1: 5.56 GB received in 2.00 s, 22.25 Gbit/s, 8 retransmitted, RTT 0.15 ms
+    Stream 2: 3.84 GB received in 2.00 s, 15.35 Gbit/s, 0 retransmitted, RTT 0.18 ms
+    Summary: 9.40 GB received in 2.00 s, 37.60 Gbit/s
+    Sender's system: 8 retransmitted, RTT 0.16 ms
+  Latency idle:       min 0.03, average 0.03, p95 0.03, variation 0.00 ms (20 samples)
+  Latency under load: min 0.02, average 0.04, p95 0.23, variation 0.04 ms (17 samples)
+  Average latency added by the load: +0.01 ms
+Grade A+: the load adds 0.0 ms of latency
+  Video calls   suitable
+  Online games  suitable
+  4K streaming  suitable
+UDP upload with 127.0.0.1:5393, 2 s, target 50.00 Mbit/s, 1200 byte packets
+     0.0 -   1.0 s      6.30 MB   50.00 Mbit/s
+     1.0 -   2.0 s      6.20 MB   49.99 Mbit/s
   Summary: 50.00 Mbit/s sent, 50.00 Mbit/s received
   Lost 0 of 10416 packets (0.00%)
-  Reordered 0, duplicates 0, jitter 0.005 ms
-  Latency idle:       min 0.03, average 0.03, p95 0.04, variation 0.00 ms (20 samples)
-  Latency under load: min 0.08, average 0.16, p95 0.45, variation 0.09 ms (16 samples)
-  Average latency added by the load: +0.13 ms
+  Reordered 0, duplicates 0, jitter 0.002 ms
+  Latency idle:       min 0.03, average 0.04, p95 0.07, variation 0.01 ms (20 samples)
+  Latency under load: min 0.05, average 0.13, p95 0.21, variation 0.06 ms (16 samples)
+  Average latency added by the load: +0.09 ms
+Assessment: none, because only TCP without --rate and --buffer fills the line
 ```
 
-| Seçenek | Anlamı | Varsayılan |
+| `client` seçeneği | Anlamı | Varsayılan |
 | --- | --- | --- |
-| `server --bind` | dinlenecek adres | `127.0.0.1` |
-| `--port` | TCP ve UDP portu (sunucuda `0`: boş port seçilir) | `5210` |
-| `client --direction` | `each`: önce gönderme sonra alma, `upload`, `download`, `both`: aynı anda iki yön | `each` |
-| `client --duration` | her testin ölçülen süresi, 1-300 saniye | `10` |
-| `client --omit` | ölçümden önce akıtılan ama sayılmayan süre, 0-60 saniye | `0` |
-| `client --parallel` | yön başına TCP akışı, 1-16 | `1` |
-| `client --json` | metin yerine sonda tek bir JSON belgesi | kapalı |
-| `client --udp` | TCP yerine UDP ölçümü | kapalı |
-| `client --rate` | UDP hedef hızı, 10K-10G bit/s, tam sayı (1,5M yerine `1500K`; `K`, `M`, `G` ondalıktır) | `10M` |
-| `client --payload` | UDP yük boyutu, 64-8972 bayt | `1200` |
+| `--port` | sunucunun TCP ve UDP portu | `5210` |
+| `--key-file` | paylaşılan anahtarın dosyası | yok |
+| `--direction` | `each`: önce gönderme sonra alma, `upload`, `download`, `both`: aynı anda iki yön | `each` |
+| `--time`, `--duration` | her testin ölçülen süresi, 1-300 saniye | `10` |
+| `--bytes` | yön başına bu kadar veri ulaşınca biter (`500M`, `2G`); `--time` üst sınır olur. Yalnızca TCP | yok |
+| `--omit` | ölçümden önce akıtılan ama sayılmayan süre, 0-60 saniye | `0` |
+| `--parallel` | yön başına akış, 1-16 | `1` |
+| `--rate` | yön başına hedef hız, 10K-10G bit/s, tam sayı (1,5M yerine `1500K`; `K`, `M`, `G` ondalıktır), akışlara bölünür | UDP: `10M`, TCP: sınırsız |
+| `--buffer` | TCP soket tamponu, 4K-64M bayt; pencereyi sınırlar | sistemin seçimi |
+| `--udp` | TCP yerine UDP ölçümü | kapalı |
+| `--payload` | UDP yük boyutu, 64-8972 bayt | `1200` |
+| `--plain`, `--json` | canlı ekran yerine satırlar, ya da sonda tek bir JSON belgesi | otomatik |
+| `--save` | sonucu `history` ve `compare` için saklar | kapalı |
+
+| `server` seçeneği | Anlamı | Varsayılan |
+| --- | --- | --- |
+| `--bind`, `--port` | dinlenecek adres ve port (`0`: boş port seçilir) | `127.0.0.1`, `5210` |
+| `--key-file` | yalnızca bu anahtarı bilen istemciler kabul edilir | yok |
+| `--max-wait` | bir istemcinin sırada en çok beklediği süre, 0-3600 saniye | `60` |
+| `--max-duration` | istenebilecek en uzun test, sayılmayan süre dahil, 1-360 saniye | `360` |
+| `--discoverable`, `--discovery-port` | `discover` sorularını yanıtlar | kapalı, `5211` |
+
+Diğer komutların seçenekleri `gale-speed --help` çıktısındadır.
 
 Çıkış kodu başarıda `0`, çalışma hatasında `1`, yanlış argümanda `2` olur. Sunucu `Ctrl-C` ile kapatılır. Güvenlik duvarında seçilen portun hem TCP hem UDP için açık olması gerekir.
 
@@ -82,37 +110,102 @@ Sürümü `gale-speed --version` ile görebilirsiniz. Sunucu her testi standart 
 
 `--json` ile her test `tests` listesinde yer alır: `upload` ve `download` sonuçları (TCP'de `streams` ile akış başına), `latency.idle`, `latency.loaded` ve `intervals`. Test başarısız olursa belgede `error` alanı bulunur, çıkış kodu yine `1` olur.
 
+Belgedeki `assessment` alanı notu ve uygunlukları, `time` alanı UTC zamanını içerir.
+
 IPv6 için sunucuyu `--bind ::` ile açıp istemciye IPv6 adresini köşeli ayraçsız yazabilirsiniz.
+
+### Paylaşılan anahtar
+
+Anahtar en az 16 karakterdir ve iki tarafta da dosyadan ya da `GALE_SPEED_KEY` değişkeninden okunur. Komut satırı diğer kullanıcılara göründüğü için argüman olarak verilemez. Dosyaya başka kullanıcıların erişimi varsa program onu reddeder.
+
+```sh
+(umask 077; openssl rand -hex 32 > gale.key)   # aynı dosya iki makinede de bulunur
+gale-speed server --bind 0.0.0.0 --key-file gale.key
+gale-speed client 192.168.1.20 --key-file gale.key
+```
+
+### Sunucuyu bulma
+
+`gale-speed server --bind 0.0.0.0 --discoverable` ile açılan sunucuyu yerel ağda `gale-speed discover` bulur. Yayını yalnızca bu komut gönderir, sunucu da yalnızca `--discoverable` verilmişse yanıtlar. Güvenlik duvarında 5211 UDP portu da açık olmalıdır.
+
+### Kayıtlar
+
+```sh
+gale-speed history                 # saklanan sonuçlar, numaralarıyla
+gale-speed compare                 # son iki sonuç
+gale-speed compare 3 eski.json     # numara veya dosya
+gale-speed monitor 192.168.1.20 --csv hat.csv --every 600   # 10 dakikada bir kısa ölçüm
+```
+
+Hiçbir sonuç istenmeden saklanmaz. Saklananlar Linux'ta `~/.local/share/gale-speed` (veya `$XDG_DATA_HOME`), macOS'ta `~/Library/Application Support/gale-speed` dizinindedir; yeri `GALE_SPEED_DATA_DIR` ile değiştirebilirsiniz. `monitor` her turu dosyaya ekler, başarısız turu da nedeniyle yazar ve devam eder.
+
+### Kabuk tamamlama
+
+```sh
+source <(gale-speed completions bash)   # ~/.bashrc
+source <(gale-speed completions zsh)    # ~/.zshrc, compinit'ten sonra
+gale-speed completions fish > ~/.config/fish/completions/gale-speed.fish
+```
+
+## Değerlendirme
+
+Not, yükün ortalama gecikmeye eklediği süreye göre verilir (yük altındaki ortalama eksi boştaki ortalama). İki yön ölçüldüyse kötü olan geçerlidir.
+
+| Not | A+ | A | B | C | D | F |
+| --- | --- | --- | --- | --- | --- | --- |
+| Eklenen gecikme | 5 ms'den az | 30 ms'den az | 60 ms'den az | 200 ms'den az | 400 ms'den az | 400 ms ve üstü |
+
+| Kullanım | Alma | Gönderme | Yük altında ortalama gecikme | Gecikme değişimi |
+| --- | --- | --- | --- | --- |
+| Görüntülü görüşme | en az 4 Mbit/s | en az 4 Mbit/s | en çok 150 ms | en çok 30 ms |
+| Çevrimiçi oyun | en az 3 Mbit/s | en az 1 Mbit/s | en çok 80 ms | en çok 15 ms |
+| 4K yayın izleme | en az 25 Mbit/s | - | - | - |
+
+Bu eşikler programın kendi seçimidir, resmî bir ölçüt değildir. Ölçülmeyen değer tahmin edilmez, "unknown" yazılır. Değerlendirme yalnızca hattı dolduran testlerden, yani `--rate` ve `--buffer` verilmemiş TCP testlerinden yapılır; yük altında 5'ten az yanıt geldiyse not verilmez. Sonuç yalnızca ölçülen iki makine arasındaki hattı anlatır, internet bağlantısını değil.
 
 ## Nasıl çalışır
 
-1. İstemci TCP ile bağlanır ve sabit boyutlu bir istek gönderir: protokol sürümü, yön, süre, akış sayısı, UDP ise hız ve paket boyutu. Sunucu sınırları kendisi de denetler, isteği kabul eder ya da nedenini söyleyerek reddeder. Bu denetim bağlantısı testin sonuna kadar açık kalır.
+1. İstemci TCP ile bağlanır. Sunucu sürümü denetler ve rastgele bir sayı gönderir. İstemci isteğini (yön, süre, akış sayısı, sınırlar), kendi rastgele sayısını ve anahtar varsa kanıtını yollar. Sunucu sınırları kendisi de denetler, isteği kabul eder, sıraya alır ya da nedenini söyleyerek reddeder. Bu denetim bağlantısı testin sonuna kadar açık kalır.
 2. **Boştaki gecikme** testten önce, denetim bağlantısında art arda gönderilen 20 küçük mesajın gidiş dönüş süresinden hesaplanır. Yük altında aynı ölçüm 100 milisaniyede bir yinelenir. "Variation" art arda iki ölçüm arasındaki ortalama farktır, "p95" ölçümlerin yüzde 95'inin altında kaldığı değerdir.
-3. **TCP testinde** her akış sunucunun aynı portuna ayrı bir bağlantı açar ve test anahtarıyla kendini tanıtır. Alan taraf ilk bayttan başlayarak seçilen süre kadar sayar ve sonucunu bildirir. Özetteki hız her zaman alan tarafın ölçümüdür.
-4. **UDP testi** istemcinin ilk UDP paketi sunucuya ulaşınca başlar. Her pakette test anahtarı, sıra numarası ve gönderme zamanı bulunur. Gönderen sonunda kaç paket yolladığını denetim bağlantısından bildirir, böylece sondaki kayıplar da sayılır.
-5. Beklenen sıra numarasından küçük numarayla gelen paket "sırası bozulmuş" sayılır. Jitter, RFC 3550'deki yumuşatılmış tahmindir ve iki makinenin saatlerinin eşit olmasını gerektirmez.
+3. **TCP testinde** her akış sunucunun aynı portuna ayrı bir bağlantı açar ve test anahtarıyla kendini tanıtır. Alan taraf ilk bayttan başlayarak seçilen süre kadar sayar ve sonucunu bildirir. Özetteki hız her zaman alan tarafın ölçümüdür. `--bytes` ile son bayta kadar geçen süre alınır. Yeniden iletim sayısını ve RTT'yi gönderen tarafın işletim sistemi verir.
+4. **UDP testinde** her akışın istemcide ayrı bir portu vardır, sunucu hepsini tek porttan yürütür. Test, her akışın ilk paketi sunucuya ulaşınca başlar. Her pakette test anahtarı, sıra numarası ve gönderme zamanı bulunur. Gönderen sonunda kaç paket yolladığını denetim bağlantısından bildirir, böylece sondaki kayıplar da sayılır.
+5. Beklenen sıra numarasından küçük numarayla gelen paket "sırası bozulmuş" sayılır. Jitter, RFC 3550'deki yumuşatılmış tahmindir ve iki makinenin saatlerinin eşit olmasını gerektirmez. Paralel akışlarda özet, jitter değerlerinin ortalamasını gösterir.
+6. **Anahtar** ağdan geçmez. İki taraf da iki rastgele sayı ve isteğin tamamı üzerinden HMAC-SHA-256 ile (RustCrypto `hmac`, `sha2`) kanıt üretir. Sunucu da anahtarı bildiğini kanıtlar; anahtar verilmiş istemci, anahtar istemeyen sunucuyla çalışmaz.
+7. **Yol MTU'su** için bölünmesi yasaklanmış UDP paketleri gönderilir ve ulaşan en büyük boy ikili aramayla bulunur. Her boy üç kez denenir. Ölçüm istemciden sunucuya doğrudur.
 
-Sunucu aynı anda tek test yapar, çünkü ayrı testler birbirinin sonucunu bozar. Sıradaki istemci 3 saniye bekletilir, yer açılmazsa "busy" yanıtını alır. Bir yönde 5 saniye boyunca en az 1 KB veri akmazsa test sonlandırılır ve yer boşalır; böylece askıya alınan veya tek tek bayt gönderen istemci sunucuyu tutamaz. Yavaş UDP testlerinde bu süreye üç paketlik zaman eklenir. Yalnızca indirme yapan UDP testinde istemcinin gecikme mesajları izlenir.
+Sunucu aynı anda tek test yapar, çünkü ayrı testler birbirinin sonucunu bozar. Diğer istemciler geliş sırasına göre bekler ve sıradaki yerlerini görür. En çok 16 istemci bekleyebilir; süre dolarsa veya sıra doluysa "busy" yanıtı gelir. Bir yönde 5 saniye boyunca en az 1 KB veri akmazsa test sonlandırılır ve yer boşalır; böylece askıya alınan veya tek tek bayt gönderen istemci sunucuyu tutamaz. Yavaş UDP testlerinde bu süreye üç paketlik zaman eklenir. Yalnızca indirme yapan UDP testinde istemcinin gecikme mesajları izlenir.
 
-İstemci ve sunucu aynı protokol sürümünü kullanmalıdır. 0.2.0 ile protokol 2'ye geçti; 0.1.0 ile karşılaşınca iki taraf da sürümlerin farklı olduğunu söyler.
+İstemci ve sunucu aynı protokol sürümünü kullanmalıdır. 0.3.0 ile protokol 3'e geçti; eski sürümlerle karşılaşınca iki taraf da sürümlerin farklı olduğunu söyler.
 
-Kod düzeni: `cli` argümanlar, `settings` sınırlar, `protocol` mesaj biçimleri, `connection` süre sınırlı okuma ve yazma, `tcp` ve `udp` veri akışı, `flow` bir yönün ortak durumu, `session` testin iki taraftaki ortak döngüsü, `latency` gecikme, `progress` ara satırlar, `report` ve `json` çıktı, `server` ve `client` iki rol, `platform` işletim sistemi farkları.
+Kod düzeni: `cli` argümanlar, `settings` sınırlar, `protocol` mesaj biçimleri, `handshake` ve `key` anahtar kanıtı, `connection` süre sınırlı okuma ve yazma, `tcp` ve `udp` veri akışı, `flow` bir yönün ortak durumu, `session` testin iki taraftaki ortak döngüsü, `latency` gecikme, `mtu` yol MTU'su, `progress` ara ölçümler, `display` ve `screen` gösterim, `assessment` değerlendirme, `report` ve `json` çıktı, `storage`, `history` ve `monitor` kayıtlar, `discovery` sunucu bulma, `completions` tamamlama, `server` ve `client` iki rol, `platform` işletim sistemi farkları.
+
+### Bağımlılıklar
+
+- `hmac`, `sha2`, `getrandom`: anahtar kanıtı ve rastgele sayılar. `ratatui`: canlı ekran. `serde_json`: saklanan sonuçları okuma. `socket2`: soket tamponları. `rustix` (Linux) ve `nix` (macOS): paket bölünmesini yasaklama.
+- `tcp-info-analogs`: yeniden iletim sayısı ve RTT. Yeni ve az kullanılan bir paket olduğu için ilgili kaynağı okundu ve sürümü sabitlendi (`=0.1.0`). Bağımsız denetimden geçmiş değildir.
 
 ## Sınırlar
 
-- **macOS'ta denenmedi.** Kod Linux'ta çalıştırıldı ve test edildi. `aarch64-apple-darwin` hedefi için yalnızca tür denetimi (`cargo check`) yapıldı. macOS'a özgü `ENOBUFS` davranışı (dolu gönderme kuyruğu) da gerçek makinede görülmedi.
-- İki ayrı makine, Wi-Fi ve NAT ile denenmedi. IPv6 yalnızca CI'da loopback (`::1`) üzerinde sınandı; `fe80::` gibi arayüze bağlı adresler denenmedi.
+- **macOS'ta denenmedi.** Kod Linux'ta çalıştırıldı ve test edildi. `aarch64-apple-darwin` hedefi için yalnızca tür denetimi (`cargo check`) yapıldı. macOS'a özgü şu kısımlar da denenmedi: `ENOBUFS` davranışı (dolu gönderme kuyruğu), `mtu` için `IP_DONTFRAG`, yeniden iletim ve RTT için `TCP_CONNECTION_INFO`, sonuç dizini ve macOS terminallerinde canlı ekran.
+- macOS varsayılan olarak 9216 bayttan büyük UDP paketi göndermez, bu yüzden `mtu` orada daha büyük değer gösteremez.
+- İki ayrı makine, Wi-Fi ve NAT ile denenmedi. IPv6 yalnızca CI'da loopback (`::1`) üzerinde sınandı; `fe80::` gibi arayüze bağlı adresler denenmedi. IPv6 üzerinde `mtu` hiç denenmedi.
 - Doğruluk tek makinede, Linux ağ ad alanlarıyla ölçüldü (aşağıda). `tc netem` ortamda olmadığı için kullanılamadı.
-- Kimlik doğrulama ve şifreleme yoktur. `0.0.0.0` dinleyen sunucuya erişebilen herkes test başlatabilir; yalnızca güvendiğiniz ağda açmanız önerilir.
+- Şifreleme yoktur. Anahtar yalnızca kimin test başlatabileceğini belirler; hattı dinleyen biri test trafiğini, isteği ve sonuçları görür, araya giren biri kabul edilmiş testi bozabilir. Anahtar verilmezse `0.0.0.0` dinleyen sunucuya erişebilen herkes test başlatabilir.
+- `discover` yalnızca IPv4 yayını kullanır ve yayının ulaştığı ağla sınırlıdır. Çok arayüzlü makinede yayın sistemin seçtiği arayüzden çıkar; `--address` ile başka bir ağın yayın adresini verebilirsiniz. Yanıtlar kimlik kanıtı içermez. Tek bir LAN adresini dinleyen sunucu bulunamaz, çünkü yayın o sokete ulaşmaz.
 - TCP'nin ilk saniyelerdeki yavaş başlangıcı ölçüme dahildir. Gecikmesi yüksek hatlarda `--omit 2` gibi bir değerle dışarıda bırakabilirsiniz.
-- Kuralına uygun veri akıtan kötü niyetli bir istemci, sunucunun tek test yerini en çok 6 dakika (300 saniye test, 60 saniye sayılmayan süre) tutabilir ve bunu yineleyebilir. Boşta kalma sınırı yalnızca takılan veya çok yavaş davranan istemciye karşı korur.
+- Kuralına uygun veri akıtan kötü niyetli bir istemci, sunucunun tek test yerini en çok 6 dakika (300 saniye test, 60 saniye sayılmayan süre) tutabilir ve bunu yineleyebilir; süreyi `--max-duration` ile kısaltabilir, erişimi anahtarla sınırlayabilirsiniz. Boşta kalma sınırı yalnızca takılan veya çok yavaş davranan istemciye karşı korur.
 - 5 saniyeden uzun süren tam bir kesinti kayıp olarak raporlanmaz, testi sonlandırır.
 - Gecikme TCP üzerinden ölçülür. Kayıplı hatta yeniden gönderme süresi de sonuca girer, işlemci doluysa programın kendi beklemesi de eklenir.
 - Sunucunun logunu okuyan taraf takılırsa testler beklemez, sığmayan log satırları atılır.
-- Paralel akış yalnızca TCP içindir. Pencere boyutu ayarı ve yeniden iletim sayısı yoktur. Ara satırlar akışların toplamını gösterir, akış başına değerler özettedir.
+- `--buffer` için işletim sistemi kendi üst sınırını uyarmadan uygulayabilir (Linux'ta `net.core.rmem_max` ve `wmem_max`).
+- Yeniden iletim sayısı gönderenin son yazışına kadar olanı kapsar, sondaki kuyrukta kalanı içermez.
+- `--bytes` ile çok küçük miktarlarda hız anlamlı değildir: ilk parça saati başlatır ve hıza katılmaz.
+- Ara satırlar akışların toplamını gösterir, akış başına değerler özettedir.
+- Canlı ekranda dışarıdan `kill` ile sonlandırılan program terminali eski durumuna getiremez; `reset` komutu düzeltir.
+- `monitor` bilgisayar uyurken ölçüm yapmaz. `history` sonuç silmez; istenmeyen dosyalar dizinden silinebilir.
 - Ara satırlar istemcide görünür. Gönderme yönünde işletim sistemine teslim edilen veriyi gösterir, bu yüzden özetten biraz farklı olabilir. UDP ara satırlarında yalnızca hız vardır, kayıp özettedir.
 - UDP hızı yalnızca UDP yükünü sayar, IP ve UDP başlıkları dahil değildir. Alma tamponu işletim sisteminin varsayılanıdır; yüksek hedef hızlarda görülen kayıp ağdan değil alıcı makineden kaynaklanabilir.
-- UDP yalnızca tam paket gönderir. Çok düşük hızda ve kısa testte gerçekleşen hız bu yüzden hedefin altında kalabilir. Hedef, süre boyunca tek pakete bile yetmiyorsa yine de bir paket gönderilir ve hedef aşılır.
+- UDP yalnızca tam paket gönderir. Çok düşük hızda ve kısa testte gerçekleşen hız bu yüzden hedefin altında kalabilir. Hedef, süre boyunca tek pakete bile yetmiyorsa her akış yine de bir paket gönderir ve hedef aşılır.
 - 8192 sıra numarasından daha geç gelen paket kayıp sayılır. Testin son paketinden sonra hat yarım saniye sessiz kalınca ölçüm biter, daha sonra gelenler de kayıp sayılır.
 - UDP testinde istemcinin TCP ve UDP trafiği sunucuya aynı IP adresinden ulaşmalıdır.
 
@@ -125,8 +218,12 @@ Bilinen sınırları olan yapay hatlarda alınan sonuçlar:
 | 100 Mbit/s sınır (`tc tbf`), TCP | başlıklar düşünce yaklaşık 95 Mbit/s | 95,6 gönderme, 95,3 alma |
 | Aynı hat, `--direction both --parallel 4` | yön başına en çok yaklaşık 95 Mbit/s | 92,2 gönderme, 91,8 alma |
 | Aynı hat, UDP 50 Mbit/s | 50 Mbit/s, kayıp yok | 50,0 Mbit/s, kayıp yok |
+| Aynı hat, TCP `--rate 20M --parallel 3` | yön başına 20 Mbit/s | 19,96 ve 19,95 Mbit/s |
+| Aynı hat, `--bytes 30M` | yaklaşık 2,5 s | 2,51 s |
 | Her yönde 20 ms gecikme | 40 ms gidiş dönüş | boşta ortalama 40,7 ms, 5 Mbit/s UDP altında 40,5 ms |
-| Her 50 UDP paketinden biri atılıyor | %2 kayıp | %1,97 ve %2,02 |
+| Her 50 UDP paketinden biri atılıyor | %2 kayıp | %1,97 ve %2,02 (4 paralel akışla %1,99) |
+| 40 ms gidiş dönüş, `--buffer 32K` | tur başına yaklaşık bir tampon, 6-7 Mbit/s | 7,57 Mbit/s |
+| Yönlendiricinin arkasında MTU'su 1400 olan hat | 1400 bayt | 1400 bayt, ICMP yanıtı engellenince de aynı |
 
 Gecikme ve kayıp, iki TUN aygıtı arasında paketleri bekleten küçük bir betikle üretildi.
 
@@ -138,4 +235,4 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-Testler yalnızca loopback üzerinde ve boş portlarla çalışır.
+Testler yalnızca loopback üzerinde ve boş portlarla çalışır. Canlı ekran testlerde bellekteki bir terminale çizilir; gerçek bir sözde terminalde elle de denendi. `discover` yayını iki ağ ad alanı arasında, tamamlama betikleri bash, zsh ve fish içinde elle denendi.
