@@ -2,6 +2,9 @@
 name = "gale-speed"
 version = "0.3.0"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/0furkancolak/gale-speed"
+readme = "README.md"
 publish = false
 description = "Measures TCP throughput and UDP loss, reordering and jitter between two machines"
 
