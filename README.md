@@ -1,4 +1,8 @@
+<img src="assets/logo/logo.svg" width="128" alt="gale-speed logosu: rüzgârda gerilmiş çizgili rüzgâr tulumu">
+
 # gale-speed
+
+[English](README.en.md)
 
 İki makine arasındaki ağın hızını ve kaybını ölçen küçük bir komut satırı programı (küçük iperf3).
 
@@ -9,15 +13,32 @@
 - Paralel akışlar, aynı anda iki yön, hız hedefi, belirli miktarda veri, paylaşılan anahtar, sunucuda sıra.
 - `ping`, `mtu`, `discover`, `monitor`, `history`, `compare` komutları ve kabuk tamamlama.
 
-## Çalıştırma
+## Kurulum
+
+### Paketten
+
+Yayımlanan sürümlerin paketleri [Releases](https://github.com/0furkancolak/gale-speed/releases) sayfasındadır: Apple Silicon Mac için `.zip`, x86-64 Linux için `.tar.gz` (Ubuntu 22.04 üzerinde derlenir, glibc 2.35 veya yenisi gerekir). Programın iki makinede de bulunması gerekir.
+
+```sh
+tar -xzf gale-speed-0.3.0-x86_64-unknown-linux-gnu.tar.gz
+sudo install gale-speed-0.3.0-x86_64-unknown-linux-gnu/gale-speed /usr/local/bin/
+```
+
+İndirilen dosyayı aynı sayfadaki `SHA256SUMS` ile karşılaştırabilirsiniz. Mac paketi Apple tarafından onaylanmamışsa macOS programı ilk açılışta engeller; System Settings → Privacy & Security altından izin verebilirsiniz.
+
+### Kaynaktan
 
 Rust 1.97 ile derlenip denendi (daha eski sürümler denenmedi). Ağ kodu standart kütüphaneyi kullanır; ek kütüphaneler [Bağımlılıklar](#bağımlılıklar) başlığında yazılıdır.
 
 ```sh
-cargo install --path .
+git clone https://github.com/0furkancolak/gale-speed
+cd gale-speed
+cargo install --locked --path .
 ```
 
 Bu komut `gale-speed`'i `~/.cargo/bin` dizinine kurar; dizin `PATH` içinde olmalıdır. Kurmadan denemek için `cargo build --release` sonrasında `./target/release/gale-speed` yolunu kullanabilirsiniz.
+
+## Çalıştırma
 
 Bir makinede sunucu açılır. Varsayılan adres `127.0.0.1` olduğu için başka makinelerden erişim ayrıca belirtilir:
 
@@ -84,7 +105,7 @@ Assessment: none, because only TCP without --rate and --buffer fills the line
 | `--key-file` | paylaşılan anahtarın dosyası | yok |
 | `--direction` | `each`: önce gönderme sonra alma, `upload`, `download`, `both`: aynı anda iki yön | `each` |
 | `--time`, `--duration` | her testin ölçülen süresi, 1-300 saniye | `10` |
-| `--bytes` | yön başına bu kadar veri ulaşınca biter (`500M`, `2G`); `--time` üst sınır olur. Yalnızca TCP | yok |
+| `--bytes` | yön başına bu kadar veri ulaşınca biter (`500M`, `2G`), akış başına en az `1M`; `--time` üst sınır olur. Yalnızca TCP | yok |
 | `--omit` | ölçümden önce akıtılan ama sayılmayan süre, 0-60 saniye | `0` |
 | `--parallel` | yön başına akış, 1-16 | `1` |
 | `--rate` | yön başına hedef hız, 10K-10G bit/s, tam sayı (1,5M yerine `1500K`; `K`, `M`, `G` ondalıktır), akışlara bölünür | UDP: `10M`, TCP: sınırsız |
@@ -199,7 +220,7 @@ Kod düzeni: `cli` argümanlar, `settings` sınırlar, `protocol` mesaj biçimle
 - Sunucunun logunu okuyan taraf takılırsa testler beklemez, sığmayan log satırları atılır.
 - `--buffer` için işletim sistemi kendi üst sınırını uyarmadan uygulayabilir (Linux'ta `net.core.rmem_max` ve `wmem_max`).
 - Yeniden iletim sayısı gönderenin son yazışına kadar olanı kapsar, sondaki kuyrukta kalanı içermez.
-- `--bytes` ile çok küçük miktarlarda hız anlamlı değildir: ilk parça saati başlatır ve hıza katılmaz.
+- `--bytes` ile küçük miktarlarda TCP'nin yavaş başlangıcı ağır basar; hız ve ondan çıkan uygunluk gerçekte olduğundan kötü görünür. İlk parça saati başlatır ve hıza katılmaz.
 - Ara satırlar akışların toplamını gösterir, akış başına değerler özettedir.
 - Canlı ekranda dışarıdan `kill` ile sonlandırılan program terminali eski durumuna getiremez; `reset` komutu düzeltir.
 - `monitor` bilgisayar uyurken ölçüm yapmaz. `history` sonuç silmez; istenmeyen dosyalar dizinden silinebilir.
@@ -236,3 +257,9 @@ cargo test --locked
 ```
 
 Testler yalnızca loopback üzerinde ve boş portlarla çalışır. Canlı ekran testlerde bellekteki bir terminale çizilir; gerçek bir sözde terminalde elle de denendi. `discover` yayını iki ağ ad alanı arasında, tamamlama betikleri bash, zsh ve fish içinde elle denendi.
+
+`packaging/package.sh` release programını lisanslarıyla birlikte `dist/` altında paketler. Sürümler arasındaki değişiklikler [CHANGELOG.md](CHANGELOG.md), yayın adımları [docs/YAYIN.md](docs/YAYIN.md) dosyasındadır. Güvenlik sorunlarını [SECURITY.md](SECURITY.md) dosyasındaki yolla bildirebilirsiniz.
+
+## Lisans
+
+[MIT](LICENSE). Programın içindeki açık kaynak kütüphanelerin lisansları [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) dosyasındadır.

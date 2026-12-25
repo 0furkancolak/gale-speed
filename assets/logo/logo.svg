@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>gale-speed</title>
+  <clipPath id="sock">
+    <path d="M300 196 C480 226 660 330 884 262 Q912 341 884 420 C660 510 480 520 300 564 Z"/>
+  </clipPath>
+  <!-- sky -->
+  <rect width="1024" height="1024" rx="208" fill="#14748a"/>
+  <!-- pole -->
+  <rect x="204" y="132" width="60" height="768" rx="30" fill="#fff3dc"/>
+  <!-- windsock: bands bend like the hoop, so the cloth looks round -->
+  <g clip-path="url(#sock)">
+    <rect x="280" y="180" width="620" height="400" fill="#ff6a2b"/>
+    <path d="M412 160 Q472 380 412 600 H528 Q588 380 528 160 Z" fill="#fff3dc"/>
+    <path d="M644 160 Q700 380 644 600 H760 Q812 380 760 160 Z" fill="#fff3dc"/>
+  </g>
+  <!-- hoop and the dark inside -->
+  <ellipse cx="300" cy="380" rx="62" ry="184" fill="#0b3b48" stroke="#fff3dc" stroke-width="32"/>
+  <!-- wind -->
+  <g fill="none" stroke="#8fd0d9" stroke-width="48" stroke-linecap="round">
+    <path d="M412 676 C540 640 660 700 836 640"/>
+    <path d="M412 812 C500 786 580 826 688 790"/>
+  </g>
+</svg>

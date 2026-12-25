@@ -7,6 +7,8 @@ repository = "https://github.com/0furkancolak/gale-speed"
 readme = "README.md"
 publish = false
 description = "Measures TCP throughput and UDP loss, reordering and jitter between two machines"
+keywords = ["network", "bandwidth", "latency", "iperf", "speedtest"]
+categories = ["command-line-utilities", "network-programming"]
 
 [dependencies]
 getrandom = "0.4"
