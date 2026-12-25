@@ -1,7 +1,7 @@
 //! The part of a test that is the same on both sides: threads move the data while one loop
 //! serves the control connection, exchanges the reports and notices when a side is stuck.
 
-use std::collections::BTreeMap;
+use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, Scope};
 use std::time::{Duration, Instant};
@@ -10,13 +10,15 @@ use crate::connection::Control;
 use crate::error::{Error, Result};
 use crate::flow::{Flow, Role, Side};
 use crate::latency::{Phase, Pinger};
-use crate::progress::{Interval, IntervalTracker};
-use crate::protocol::{Message, UdpReport};
-use crate::settings::{Direction, TestSettings, Transport};
-use crate::tcp::{self, DataStream};
-use crate::udp::UdpChannel;
+use crate::progress::{IntervalTracker, Progress, REPORT_STEP, SAMPLE_STEP};
+use crate::protocol::Message;
+use crate::settings::{Direction, TcpSettings, TestSettings, Transport};
+use crate::tcp::{self, DataStream, StreamLimits};
+use crate::udp::{Inlet, UdpChannel};
+use results::Results;
 use watchdog::Watchdog;
 
+pub mod results;
 mod watchdog;
 
 /// How long the end of a test may lag behind the agreed time.
@@ -30,23 +32,6 @@ pub enum Media {
     Udp(UdpChannel),
 }
 
-/// What the receiving sides measured.
-#[derive(Debug, Default)]
-pub struct Results {
-    pub stream_bytes: BTreeMap<(Direction, u8), u64>,
-    pub udp: BTreeMap<Direction, UdpReport>,
-}
-
-impl Results {
-    pub fn tcp_bytes(&self, direction: Direction) -> Vec<u64> {
-        self.stream_bytes
-            .iter()
-            .filter(|((stream_direction, _), _)| *stream_direction == direction)
-            .map(|(_, bytes)| *bytes)
-            .collect()
-    }
-}
-
 /// Runs the traffic of one test. The pinger only pings on the client side.
 pub fn run(
     control: &mut Control,
@@ -54,74 +39,102 @@ pub fn run(
     side: Side,
     media: &Media,
     pinger: &mut Pinger,
-    on_interval: &mut dyn FnMut(Interval) -> Result<()>,
+    on_progress: &mut dyn FnMut(Progress) -> Result<()>,
 ) -> Result<Results> {
     let flows: Vec<Flow> =
         settings.traffic.directions().iter().map(|&direction| Flow::new(direction, side, settings)).collect();
     thread::scope(|scope| {
         let (sender, finished_work) = channel();
-        let outcome = spawn_workers(scope, media, &flows, &sender).and_then(|()| {
+        let outcome = spawn_workers(scope, settings, media, &flows, &sender).and_then(|()| {
             let mut exchange = Exchange::new(control, settings, side, &flows, finished_work, pinger);
-            exchange.run(on_interval)
+            exchange.run(on_progress)
         });
         flows.iter().for_each(Flow::cancel);
         outcome
     })
 }
 
+/// What one thread did, in messages for the peer.
+type Outcome = Result<Vec<Message>>;
+
 fn spawn_workers<'scope>(
     scope: &'scope Scope<'scope, '_>,
+    settings: &TestSettings,
     media: &'scope Media,
     flows: &'scope [Flow],
-    finished_work: &Sender<Result<Message>>,
+    finished_work: &Sender<Outcome>,
 ) -> Result<()> {
     for flow in flows {
         match media {
             Media::Tcp(streams) => {
+                let tcp = tcp_settings(settings);
                 for data in streams.iter().filter(|data| data.direction == flow.direction) {
-                    spawn_worker(scope, finished_work, move || move_tcp(data, flow))?;
+                    let limits = StreamLimits::new(tcp, settings.parallel, data.index);
+                    spawn_worker(scope, finished_work, move || move_tcp(data, flow, limits))?;
+                }
+            }
+            Media::Udp(channel) if flow.role == Role::Sender => {
+                for stream in 0..settings.parallel {
+                    spawn_worker(scope, finished_work, move || send_udp(channel, flow, stream))?;
                 }
             }
             Media::Udp(channel) => {
-                spawn_worker(scope, finished_work, move || move_udp(channel, flow).map(Some))?;
+                for inlet in channel.inlets() {
+                    spawn_worker(scope, finished_work, move || receive_udp(channel, flow, &inlet))?;
+                }
             }
         }
     }
     Ok(())
+}
+
+fn tcp_settings(settings: &TestSettings) -> TcpSettings {
+    match settings.transport {
+        Transport::Tcp(tcp) => tcp,
+        Transport::Udp(_) => TcpSettings::default(),
+    }
 }
 
 fn spawn_worker<'scope>(
     scope: &'scope Scope<'scope, '_>,
-    finished_work: &Sender<Result<Message>>,
-    work: impl FnOnce() -> Result<Option<Message>> + Send + 'scope,
+    finished_work: &Sender<Outcome>,
+    work: impl FnOnce() -> Outcome + Send + 'scope,
 ) -> Result<()> {
     let finished_work = finished_work.clone();
     thread::Builder::new().spawn_scoped(scope, move || {
-        if let Some(outcome) = work().transpose() {
-            // Nobody listens any more when the test has already failed elsewhere.
-            let _ = finished_work.send(outcome);
-        }
+        // Nobody listens any more when the test has already failed elsewhere.
+        let _ = finished_work.send(work());
     })?;
     Ok(())
 }
 
-/// Returns what the peer must be told, which is nothing for the sender of a stream.
-fn move_tcp(data: &DataStream, flow: &Flow) -> Result<Option<Message>> {
-    match flow.role {
-        Role::Sender => tcp::send(&data.stream, flow).map(|()| None),
-        Role::Receiver => {
-            let bytes = tcp::receive(&data.stream, flow)?;
-            Ok(Some(Message::StreamReport { direction: data.direction, index: data.index, bytes }))
+fn move_tcp(data: &DataStream, flow: &Flow, limits: StreamLimits) -> Outcome {
+    let (direction, index) = (data.direction, data.index);
+    let message = match flow.role {
+        Role::Sender => {
+            let stats = tcp::send(&data.stream, flow, limits)?;
+            Message::StreamSent { direction, index, stats }
         }
+        Role::Receiver => {
+            let report = tcp::receive(&data.stream, flow, limits)?;
+            Message::StreamReport { direction, index, report }
+        }
+    };
+    if limits.has_amount() {
+        flow.finish_stream();
     }
+    Ok(vec![message])
 }
 
-fn move_udp(channel: &UdpChannel, flow: &Flow) -> Result<Message> {
+fn send_udp(channel: &UdpChannel, flow: &Flow, index: u8) -> Outcome {
+    let packets = channel.send(flow, index)?;
+    Ok(vec![Message::PacketCount { direction: flow.direction, index, packets }])
+}
+
+fn receive_udp(channel: &UdpChannel, flow: &Flow, inlet: &Inlet) -> Outcome {
     let direction = flow.direction;
-    match flow.role {
-        Role::Sender => channel.send(flow).map(|packets| Message::PacketCount { direction, packets }),
-        Role::Receiver => channel.receive(flow).map(|report| Message::UdpReport { direction, report }),
-    }
+    let reports = channel.receive(flow, inlet)?.into_iter();
+    Ok(reports.map(|(index, report)| Message::UdpReport { direction, index, report }).collect())
 }
 
 struct Exchange<'a> {
@@ -129,9 +142,10 @@ struct Exchange<'a> {
     settings: &'a TestSettings,
     side: Side,
     flows: &'a [Flow],
-    finished_work: Receiver<Result<Message>>,
+    finished_work: Receiver<Outcome>,
     pinger: &'a mut Pinger,
-    trackers: Vec<IntervalTracker>,
+    reported: Vec<IntervalTracker>,
+    sampled: Vec<IntervalTracker>,
     watchdog: Watchdog,
     results: Results,
     start: Instant,
@@ -144,7 +158,7 @@ impl<'a> Exchange<'a> {
         settings: &'a TestSettings,
         side: Side,
         flows: &'a [Flow],
-        finished_work: Receiver<Result<Message>>,
+        finished_work: Receiver<Outcome>,
         pinger: &'a mut Pinger,
     ) -> Self {
         let start = Instant::now();
@@ -155,7 +169,8 @@ impl<'a> Exchange<'a> {
             flows,
             finished_work,
             pinger,
-            trackers: flows.iter().map(|_| IntervalTracker::default()).collect(),
+            reported: flows.iter().map(|_| IntervalTracker::new(REPORT_STEP)).collect(),
+            sampled: flows.iter().map(|_| IntervalTracker::new(SAMPLE_STEP)).collect(),
             watchdog: Watchdog::new(settings, side, flows, start),
             results: Results::default(),
             start,
@@ -163,7 +178,7 @@ impl<'a> Exchange<'a> {
         }
     }
 
-    fn run(&mut self, on_interval: &mut dyn FnMut(Interval) -> Result<()>) -> Result<Results> {
+    fn run(&mut self, on_progress: &mut dyn FnMut(Progress) -> Result<()>) -> Result<Results> {
         let deadline = self.start + self.settings.total() + FINISH_LIMIT;
         while Instant::now() < deadline {
             self.forward_finished_work()?;
@@ -175,26 +190,40 @@ impl<'a> Exchange<'a> {
                 Some(Message::Done) if self.side == Side::Client && self.is_complete() => {
                     return Ok(std::mem::take(&mut self.results));
                 }
-                Some(message) => self.handle(message)?,
+                Some(message) => self.handle(message, on_progress)?,
                 None => {}
             }
             self.ping()?;
             self.fail_after_explanation_limit()?;
             let now = Instant::now();
-            for (tracker, flow) in self.trackers.iter_mut().zip(self.flows) {
-                tracker.poll(flow, now).map_or(Ok(()), &mut *on_interval)?;
-            }
+            self.show_progress(now, on_progress)?;
             self.watchdog.check(self.flows, now)?;
         }
         Err(Error::Timeout("waiting for the final reports"))
     }
 
+    fn show_progress(
+        &mut self,
+        now: Instant,
+        on_progress: &mut dyn FnMut(Progress) -> Result<()>,
+    ) -> Result<()> {
+        for (flow, tracker) in self.flows.iter().zip(&mut self.sampled) {
+            tracker.poll(flow, now).map(Progress::Sample).map_or(Ok(()), &mut *on_progress)?;
+        }
+        for (flow, tracker) in self.flows.iter().zip(&mut self.reported) {
+            tracker.poll(flow, now).map(Progress::Interval).map_or(Ok(()), &mut *on_progress)?;
+        }
+        Ok(())
+    }
+
     fn forward_finished_work(&mut self) -> Result<()> {
         while let Ok(outcome) = self.finished_work.try_recv() {
             match outcome {
-                Ok(message) => {
-                    self.control.send(&message)?;
-                    self.record_own(message)?;
+                Ok(messages) => {
+                    for message in messages {
+                        self.control.send(&message)?;
+                        self.record_own(message)?;
+                    }
                 }
                 Err(error) => {
                     self.worker_failure.get_or_insert((error, Instant::now() + EXPLANATION_LIMIT));
@@ -213,48 +242,69 @@ impl<'a> Exchange<'a> {
 
     fn record_own(&mut self, message: Message) -> Result<()> {
         match message {
-            Message::StreamReport { direction, index, bytes } => {
-                self.results.stream_bytes.insert((direction, index), bytes);
+            Message::StreamReport { direction, index, report } => {
+                self.results.tcp.insert((direction, index), report);
                 Ok(())
             }
-            Message::UdpReport { direction, report } => {
-                self.results.udp.insert(direction, report);
+            Message::StreamSent { direction, index, stats } => {
+                self.results.senders.insert((direction, index), stats);
                 Ok(())
             }
-            Message::PacketCount { direction, packets } => {
-                set_packet_count(self.flow(direction, Role::Sender)?, packets)
+            Message::UdpReport { direction, index, report } => {
+                self.results.udp.insert((direction, index), report);
+                Ok(())
+            }
+            Message::PacketCount { direction, index, packets } => {
+                set_packet_count(self.flow(direction, Role::Sender)?, index, packets)
             }
             _ => Ok(()),
         }
     }
 
-    fn handle(&mut self, message: Message) -> Result<()> {
-        self.watchdog.note_message(Instant::now());
+    fn handle(
+        &mut self,
+        message: Message,
+        on_progress: &mut dyn FnMut(Progress) -> Result<()>,
+    ) -> Result<()> {
+        let now = Instant::now();
+        self.watchdog.note_message(now);
         match message {
             Message::Ping(id) => self.control.send(&Message::Pong(id)),
-            Message::Pong(id) => self.pinger.record_pong(id, Instant::now()),
-            Message::StreamReport { direction, index, bytes } => {
-                self.flow(direction, Role::Sender)?;
-                let is_expected =
-                    matches!(self.settings.transport, Transport::Tcp(_)) && index < self.settings.parallel;
-                let is_first = self.results.stream_bytes.insert((direction, index), bytes).is_none();
-                require(is_expected && is_first, "unexpected stream report")
+            Message::Pong(id) => on_progress(Progress::RoundTrip(self.pinger.record_pong(id, now)?)),
+            Message::StreamReport { direction, index, report } => {
+                self.expect_tcp_stream(direction, Role::Sender, index)?;
+                let is_possible = report.timed <= report.arrived && report.elapsed <= self.settings.total();
+                require(is_possible, "impossible stream report")?;
+                let is_first = self.results.tcp.insert((direction, index), report).is_none();
+                require(is_first, "stream report sent twice")
             }
-            Message::PacketCount { direction, packets } => {
-                set_packet_count(self.flow(direction, Role::Receiver)?, packets)
+            Message::StreamSent { direction, index, stats } => {
+                self.expect_tcp_stream(direction, Role::Receiver, index)?;
+                let is_first = self.results.senders.insert((direction, index), stats).is_none();
+                require(is_first, "sender statistics sent twice")
             }
-            Message::UdpReport { direction, report } => {
-                let sent = self.flow(direction, Role::Sender)?.packet_count.get();
+            Message::PacketCount { direction, index, packets } => {
+                set_packet_count(self.flow(direction, Role::Receiver)?, index, packets)
+            }
+            Message::UdpReport { direction, index, report } => {
+                let sent = self.flow(direction, Role::Sender)?.packet_counts.get(usize::from(index));
                 let accounted = report.received.checked_add(report.lost);
                 require(
-                    accounted.is_some() && accounted.as_ref() == sent,
+                    accounted.is_some() && accounted.as_ref() == sent.and_then(OnceLock::get),
                     "report does not match packets sent",
                 )?;
-                self.results.udp.insert(direction, report);
+                self.results.udp.insert((direction, index), report);
                 Ok(())
             }
             _ => Err(Error::InvalidMessage("not expected during a test")),
         }
+    }
+
+    /// `role` is the one this side must have for the message to make sense.
+    fn expect_tcp_stream(&self, direction: Direction, role: Role, index: u8) -> Result<()> {
+        self.flow(direction, role)?;
+        let is_tcp = matches!(self.settings.transport, Transport::Tcp(_));
+        require(is_tcp && index < self.settings.parallel, "message about an unknown stream")
     }
 
     /// Finds the flow a message is about and checks that this side has the given role.
@@ -266,12 +316,10 @@ impl<'a> Exchange<'a> {
     }
 
     fn is_complete(&self) -> bool {
-        let directions = self.flows.len();
+        let streams = self.flows.len() * usize::from(self.settings.parallel);
         match self.settings.transport {
-            Transport::Tcp(_) => {
-                self.results.stream_bytes.len() == directions * usize::from(self.settings.parallel)
-            }
-            Transport::Udp(_) => self.results.udp.len() == directions,
+            Transport::Tcp(_) => self.results.tcp.len() == streams && self.results.senders.len() == streams,
+            Transport::Udp(_) => self.results.udp.len() == streams,
         }
     }
 
@@ -285,8 +333,10 @@ impl<'a> Exchange<'a> {
     }
 }
 
-fn set_packet_count(flow: &Flow, packets: u64) -> Result<()> {
-    flow.packet_count.set(packets).map_err(|_| Error::InvalidMessage("packet count sent twice"))
+fn set_packet_count(flow: &Flow, index: u8, packets: u64) -> Result<()> {
+    let count = flow.packet_counts.get(usize::from(index));
+    let count = count.ok_or(Error::InvalidMessage("packet count of an unknown stream"))?;
+    count.set(packets).map_err(|_| Error::InvalidMessage("packet count sent twice"))
 }
 
 fn require(condition: bool, violation: &'static str) -> Result<()> {

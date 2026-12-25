@@ -1,5 +1,9 @@
 use super::*;
 
+fn tcp_report() -> TcpReport {
+    TcpReport { arrived: 9, timed: 8, elapsed: Duration::from_micros(7) }
+}
+
 fn udp_report() -> UdpReport {
     UdpReport {
         received: 90,
@@ -19,9 +23,15 @@ fn every_message_survives_a_round_trip() {
         Message::Pong(u64::MAX),
         Message::Prepare,
         Message::Start,
-        Message::StreamReport { direction: Direction::Upload, index: 15, bytes: 123 },
-        Message::PacketCount { direction, packets: 100 },
-        Message::UdpReport { direction, report: udp_report() },
+        Message::StreamReport { direction: Direction::Upload, index: 15, report: tcp_report() },
+        Message::StreamSent { direction, index: 1, stats: SenderStats::default() },
+        Message::StreamSent {
+            direction,
+            index: 2,
+            stats: SenderStats { retransmits: Some(0), round_trip: Some(Duration::from_micros(80)) },
+        },
+        Message::PacketCount { direction, index: 3, packets: 100 },
+        Message::UdpReport { direction, index: 4, report: udp_report() },
         Message::Abort(AbortReason::UdpBlocked),
         Message::Abort(AbortReason::Stalled),
         Message::Done,
@@ -34,7 +44,7 @@ fn every_message_survives_a_round_trip() {
 fn unknown_kind_and_missing_direction_are_malformed() {
     assert_eq!(Message::decode(&[0; MESSAGE_LENGTH]), Err(Malformed));
     assert_eq!(Message::decode(&[0xff; MESSAGE_LENGTH]), Err(Malformed));
-    let mut message = Message::PacketCount { direction: Direction::Upload, packets: 1 }.encode();
+    let mut message = Message::PacketCount { direction: Direction::Upload, index: 0, packets: 1 }.encode();
     message[1] = 0;
     assert_eq!(Message::decode(&message), Err(Malformed));
 }

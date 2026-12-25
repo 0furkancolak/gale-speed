@@ -70,6 +70,20 @@ fn client_reads_load_and_output_options() {
 }
 
 #[test]
+fn client_reads_tcp_options() {
+    let options = parse_client_line("client host --rate 5M --buffer 64K --bytes 2G --parallel 2");
+    let tcp = TcpSettings {
+        rate_bps: Some(5_000_000),
+        buffer_bytes: Some(64_000),
+        amount_bytes: Some(2_000_000_000),
+    };
+    assert_eq!(options.plan.transport, Transport::Tcp(tcp));
+    assert_eq!(options.plan.duration_secs, 300, "a fixed amount gets all the time it needs");
+    assert_eq!(parse_client_line("client host --bytes 1M --time 5").plan.duration_secs, 5);
+    assert_eq!(parse_client_line("client host --udp --parallel 2").plan.parallel, 2);
+}
+
+#[test]
 fn help_wins_over_everything_else() {
     assert_eq!(parse_line("client --help"), Ok(Command::Help));
 }
@@ -96,10 +110,16 @@ fn broken_command_lines_are_refused() {
         "client host --duration 301",
         "client host --duration -5",
         "client host --direction sideways",
-        "client host --rate 1M",
+        "client host --rate 1",
+        "client host --bytes 0",
+        "client host --bytes 10M --udp",
+        "client host --bytes 10M --omit 1",
+        "client host --buffer 1K",
+        "client host --buffer 1G",
+        "client host --buffer 64K --udp",
         "client host --parallel 0",
         "client host --parallel 17",
-        "client host --parallel 2 --udp",
+        "client host --parallel 17 --udp",
         "client host --omit 61",
         "client host --omit -1",
         "client host --json yes",

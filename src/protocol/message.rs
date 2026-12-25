@@ -7,6 +7,8 @@ use crate::settings::Direction;
 #[cfg(test)]
 mod tests;
 
+/// Takes the place of a number that the system did not give.
+const UNKNOWN: u64 = u64::MAX;
 const NUMBER_COUNT: usize = 6;
 pub const MESSAGE_LENGTH: usize = 3 + NUMBER_COUNT * size_of::<u64>();
 
@@ -21,6 +23,7 @@ mod kind {
     pub const ABORT_UDP_BLOCKED: u8 = 8;
     pub const ABORT_STALLED: u8 = 9;
     pub const DONE: u8 = 10;
+    pub const STREAM_SENT: u8 = 11;
 }
 
 /// What travels over the control connection once a test is accepted.
@@ -37,16 +40,24 @@ pub enum Message {
     StreamReport {
         direction: Direction,
         index: u8,
-        bytes: u64,
+        report: TcpReport,
+    },
+    /// The sender of a TCP stream tells what its system counted.
+    StreamSent {
+        direction: Direction,
+        index: u8,
+        stats: SenderStats,
     },
     /// The UDP sender tells how many packets it sent in the measured time.
     PacketCount {
         direction: Direction,
+        index: u8,
         packets: u64,
     },
     /// The UDP receiver tells what it measured.
     UdpReport {
         direction: Direction,
+        index: u8,
         report: UdpReport,
     },
     /// The server gives up, and this is why.
@@ -61,7 +72,24 @@ pub enum AbortReason {
     Stalled,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TcpReport {
+    /// What the receiver got. In a timed test only what counts.
+    pub arrived: u64,
+    /// The part that arrived while the clock ran, which is what the speed is made of.
+    pub timed: u64,
+    pub elapsed: Duration,
+}
+
+/// Empty where the operating system does not tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SenderStats {
+    pub retransmits: Option<u64>,
+    /// The system's own estimate at the end of the stream.
+    pub round_trip: Option<Duration>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct UdpReport {
     pub received: u64,
     pub received_bytes: u64,
@@ -84,14 +112,24 @@ impl Message {
             Self::Pong(id) => assemble(kind::PONG, None, 0, &[id]),
             Self::Prepare => assemble(kind::PREPARE, None, 0, &[]),
             Self::Start => assemble(kind::START, None, 0, &[]),
-            Self::StreamReport { direction, index, bytes } => {
-                assemble(kind::STREAM_REPORT, Some(direction), index, &[bytes])
+            Self::StreamReport { direction, index, report } => {
+                let numbers = [report.arrived, report.timed, micros(report.elapsed)];
+                assemble(kind::STREAM_REPORT, Some(direction), index, &numbers)
             }
-            Self::PacketCount { direction, packets } => {
-                assemble(kind::PACKET_COUNT, Some(direction), 0, &[packets])
+            Self::StreamSent { direction, index, stats } => {
+                let numbers = [stats.retransmits, stats.round_trip.map(micros)];
+                assemble(
+                    kind::STREAM_SENT,
+                    Some(direction),
+                    index,
+                    &numbers.map(|number| number.unwrap_or(UNKNOWN)),
+                )
             }
-            Self::UdpReport { direction, report } => {
-                assemble(kind::UDP_REPORT, Some(direction), 0, &report.numbers())
+            Self::PacketCount { direction, index, packets } => {
+                assemble(kind::PACKET_COUNT, Some(direction), index, &[packets])
+            }
+            Self::UdpReport { direction, index, report } => {
+                assemble(kind::UDP_REPORT, Some(direction), index, &report.numbers())
             }
             Self::Abort(AbortReason::UdpBlocked) => assemble(kind::ABORT_UDP_BLOCKED, None, 0, &[]),
             Self::Abort(AbortReason::Stalled) => assemble(kind::ABORT_STALLED, None, 0, &[]),
@@ -110,11 +148,26 @@ impl Message {
             kind::PREPARE => Ok(Self::Prepare),
             kind::START => Ok(Self::Start),
             kind::STREAM_REPORT => {
-                Ok(Self::StreamReport { direction: direction?, index, bytes: fields.u64()? })
+                let report = TcpReport {
+                    arrived: fields.u64()?,
+                    timed: fields.u64()?,
+                    elapsed: Duration::from_micros(fields.u64()?),
+                };
+                Ok(Self::StreamReport { direction: direction?, index, report })
             }
-            kind::PACKET_COUNT => Ok(Self::PacketCount { direction: direction?, packets: fields.u64()? }),
+            kind::STREAM_SENT => {
+                let stats = SenderStats {
+                    retransmits: known(fields.u64()?),
+                    round_trip: known(fields.u64()?).map(Duration::from_micros),
+                };
+                Ok(Self::StreamSent { direction: direction?, index, stats })
+            }
+            kind::PACKET_COUNT => {
+                Ok(Self::PacketCount { direction: direction?, index, packets: fields.u64()? })
+            }
             kind::UDP_REPORT => {
-                Ok(Self::UdpReport { direction: direction?, report: UdpReport::from_fields(&mut fields)? })
+                let report = UdpReport::from_fields(&mut fields)?;
+                Ok(Self::UdpReport { direction: direction?, index, report })
             }
             kind::ABORT_UDP_BLOCKED => Ok(Self::Abort(AbortReason::UdpBlocked)),
             kind::ABORT_STALLED => Ok(Self::Abort(AbortReason::Stalled)),
@@ -126,8 +179,7 @@ impl Message {
 
 impl UdpReport {
     fn numbers(&self) -> [u64; NUMBER_COUNT] {
-        let jitter_micros = u64::try_from(self.jitter.as_micros()).unwrap_or(u64::MAX);
-        [self.received, self.received_bytes, self.lost, self.reordered, self.duplicates, jitter_micros]
+        [self.received, self.received_bytes, self.lost, self.reordered, self.duplicates, micros(self.jitter)]
     }
 
     fn from_fields(fields: &mut Fields) -> Result<Self, Malformed> {
@@ -149,6 +201,14 @@ impl fmt::Display for AbortReason {
             Self::Stalled => "no test data moved for several seconds",
         })
     }
+}
+
+fn micros(duration: Duration) -> u64 {
+    u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
+}
+
+fn known(number: u64) -> Option<u64> {
+    (number != UNKNOWN).then_some(number)
 }
 
 fn assemble(kind: u8, direction: Option<Direction>, index: u8, numbers: &[u64]) -> [u8; MESSAGE_LENGTH] {

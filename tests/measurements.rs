@@ -63,17 +63,17 @@ fn server_counts_losses_reordering_and_duplicates_exactly() {
     let mut test = RawTest::request(&server, &udp_upload(PAYLOAD_BYTES, 1));
     let socket = test.open_udp(&server);
 
-    let mut writer = DatagramWriter::new(test.token, PAYLOAD_BYTES);
+    let mut writer = DatagramWriter::new(test.token, 0, PAYLOAD_BYTES);
     socket.send(writer.warmup()).unwrap();
     for sequence in [0, 1, 3, 2, 2, 5] {
         socket.send(writer.data(sequence, Duration::ZERO)).unwrap();
     }
-    let mut foreign_writer = DatagramWriter::new(test.token.wrapping_add(1), PAYLOAD_BYTES);
+    let mut foreign_writer = DatagramWriter::new(test.token.wrapping_add(1), 0, PAYLOAD_BYTES);
     socket.send(foreign_writer.data(4, Duration::ZERO)).unwrap();
     socket.send(b"garbage").unwrap();
 
     let direction = Direction::Upload;
-    test.control.send(&Message::PacketCount { direction, packets: 7 }).unwrap();
+    test.control.send(&Message::PacketCount { direction, index: 0, packets: 7 }).unwrap();
     let Message::UdpReport { report, .. } = test.next_message() else { panic!("expected a report") };
     assert_eq!((report.received, report.lost), (5, 2));
     assert_eq!((report.reordered, report.duplicates), (1, 1));

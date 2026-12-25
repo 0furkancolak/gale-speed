@@ -59,7 +59,9 @@ impl Pinger {
                 self.ping(control, Phase::Idle)?;
             }
             match control.poll()? {
-                Some(Message::Pong(id)) => self.record_pong(id, Instant::now())?,
+                Some(Message::Pong(id)) => {
+                    self.record_pong(id, Instant::now())?;
+                }
                 Some(_) => return Err(Error::InvalidMessage("expected a pong")),
                 None => {}
             }
@@ -84,7 +86,8 @@ impl Pinger {
         Ok(())
     }
 
-    pub fn record_pong(&mut self, id: u64, now: Instant) -> Result<()> {
+    /// Returns the round trip time.
+    pub fn record_pong(&mut self, id: u64, now: Instant) -> Result<Duration> {
         let ping = self
             .unanswered
             .pop_front()
@@ -96,7 +99,7 @@ impl Pinger {
             Phase::Omitted => {}
             Phase::Loaded => self.loaded.push(round_trip),
         }
-        Ok(())
+        Ok(round_trip)
     }
 
     pub fn idle(&self) -> Option<LatencySummary> {

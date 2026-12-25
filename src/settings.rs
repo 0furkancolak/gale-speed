@@ -108,7 +108,6 @@ impl TestSettings {
                 Err("a fixed amount cannot be combined with omitted time")
             }
             Transport::Tcp(tcp) => tcp.validate(),
-            Transport::Udp(_) if self.parallel != 1 => Err("parallel streams are only available for TCP"),
             Transport::Udp(udp) => udp.validate(),
         }
     }

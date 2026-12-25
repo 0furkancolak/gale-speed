@@ -1,4 +1,4 @@
-//! Layout of the UDP datagrams: token, kind, and for data the sequence number and the
+//! Layout of the UDP datagrams: token, kind, stream number, and for data the sequence number and the
 //! sender's clock, followed by filler up to the payload size.
 
 use std::time::Duration;
@@ -31,19 +31,22 @@ pub enum Datagram {
     Data(Packet),
 }
 
-pub fn hello(token: u64) -> Vec<u8> {
+pub fn hello(token: u64, stream: u8) -> Vec<u8> {
     let mut bytes = token.to_be_bytes().to_vec();
-    bytes.push(KIND_HELLO);
+    bytes.extend([KIND_HELLO, stream]);
     bytes
 }
 
-/// Returns `None` for anything that does not belong to the test with this token.
-pub fn decode(bytes: &[u8], token: u64) -> Option<Datagram> {
+/// Returns the number of the stream and the content, or `None` for anything that does not
+/// belong to the test with this token.
+pub fn decode(bytes: &[u8], token: u64) -> Option<(u8, Datagram)> {
     let mut fields = Fields(bytes);
     if fields.u64().ok()? != token {
         return None;
     }
-    match fields.u8().ok()? {
+    let kind = fields.u8().ok()?;
+    let stream = fields.u8().ok()?;
+    let datagram = match kind {
         KIND_HELLO => Some(Datagram::Hello),
         KIND_WARMUP => Some(Datagram::Warmup),
         KIND_DATA => {
@@ -52,18 +55,20 @@ pub fn decode(bytes: &[u8], token: u64) -> Option<Datagram> {
             (sequence < SEQUENCE_LIMIT).then_some(Datagram::Data(Packet { sequence, sent_at }))
         }
         _ => None,
-    }
+    };
+    Some((stream, datagram?))
 }
 
 /// Reuses one buffer and only rewrites the header for each packet.
 pub struct DatagramWriter {
     token: u64,
+    stream: u8,
     buffer: Vec<u8>,
 }
 
 impl DatagramWriter {
-    pub fn new(token: u64, payload_bytes: u16) -> Self {
-        Self { token, buffer: incompressible_bytes(payload_bytes.into()) }
+    pub fn new(token: u64, stream: u8, payload_bytes: u16) -> Self {
+        Self { token, stream, buffer: incompressible_bytes(payload_bytes.into()) }
     }
 
     pub fn data(&mut self, sequence: u64, sent_at: Duration) -> &[u8] {
@@ -80,7 +85,7 @@ impl DatagramWriter {
             .token
             .to_be_bytes()
             .into_iter()
-            .chain([kind])
+            .chain([kind, self.stream])
             .chain(sequence.to_be_bytes())
             .chain(sent_at_micros.to_be_bytes());
         for (target, byte) in self.buffer.iter_mut().zip(header) {

@@ -1,11 +1,12 @@
 use std::time::Duration;
 
 use super::{TestReport, millis};
-use crate::format::{bits_per_second, percentage, total_bytes};
+use crate::format::{bits_per_second, percentage};
 use crate::json::Json;
 use crate::latency::LatencySummary;
 use crate::progress::Interval;
-use crate::protocol::UdpReport;
+use crate::protocol::{SenderStats, TcpReport, UdpReport};
+use crate::session::results::{total_senders, total_tcp, total_udp};
 use crate::settings::{Direction, Transport, UdpSettings};
 
 pub fn success(reports: &[TestReport]) -> Json {
@@ -34,10 +35,7 @@ fn test(report: &TestReport) -> Json {
         ("omitted_seconds", Json::Integer(settings.omit_secs.into())),
         ("parallel", Json::Integer(settings.parallel.into())),
     ];
-    if let Transport::Udp(udp) = settings.transport {
-        members.push(("target_bits_per_second", Json::Integer(udp.rate_bps)));
-        members.push(("payload_bytes", Json::Integer(udp.payload_bytes.into())));
-    }
+    members.extend(transport_settings(settings.transport));
     for &direction in settings.traffic.directions() {
         let name = match direction {
             Direction::Upload => "upload",
@@ -50,26 +48,60 @@ fn test(report: &TestReport) -> Json {
     Json::Object(members)
 }
 
-fn direction_result(report: &TestReport, direction: Direction) -> Json {
-    let duration = report.settings.duration();
-    match (report.settings.transport, report.results.udp.get(&direction)) {
-        (Transport::Udp(udp), Some(measured)) => udp_result(udp, measured, duration),
-        _ => tcp_result(&report.results.tcp_bytes(direction), duration),
+fn transport_settings(transport: Transport) -> Vec<(&'static str, Json)> {
+    let chosen = |number: Option<u64>| number.map_or(Json::Null, Json::Integer);
+    match transport {
+        Transport::Tcp(tcp) => vec![
+            ("target_bits_per_second", chosen(tcp.rate_bps)),
+            ("buffer_bytes", chosen(tcp.buffer_bytes.map(u64::from))),
+            ("amount_bytes", chosen(tcp.amount_bytes)),
+        ],
+        Transport::Udp(udp) => vec![
+            ("target_bits_per_second", Json::Integer(udp.rate_bps)),
+            ("payload_bytes", Json::Integer(udp.payload_bytes.into())),
+        ],
     }
 }
 
-fn tcp_result(streams: &[u64], duration: Duration) -> Json {
-    let amount = |bytes: u64| vec![("bytes", Json::Integer(bytes)), rate(bytes, duration)];
-    let mut members = amount(total_bytes(streams));
-    let streams = streams.iter().map(|&bytes| Json::Object(amount(bytes))).collect();
+fn direction_result(report: &TestReport, direction: Direction) -> Json {
+    match report.settings.transport {
+        Transport::Tcp(_) => tcp_result(report, direction),
+        Transport::Udp(udp) => udp_result(report, udp, direction),
+    }
+}
+
+fn tcp_result(report: &TestReport, direction: Direction) -> Json {
+    let (streams, senders) = (report.results.tcp_streams(direction), report.results.senders(direction));
+    let mut members = tcp_members(total_tcp(&streams), total_senders(&senders));
+    let streams = streams.into_iter().zip(senders);
+    let streams = streams.map(|(stream, sender)| Json::Object(tcp_members(stream, sender))).collect();
     members.push(("streams", Json::List(streams)));
     Json::Object(members)
 }
 
-fn udp_result(udp: UdpSettings, measured: &UdpReport, duration: Duration) -> Json {
+fn tcp_members(measured: TcpReport, sender: SenderStats) -> Vec<(&'static str, Json)> {
+    vec![
+        ("bytes", Json::Integer(measured.arrived)),
+        ("seconds", rounded(measured.elapsed.as_secs_f64())),
+        rate(measured.timed, measured.elapsed),
+        ("retransmits", sender.retransmits.map_or(Json::Null, Json::Integer)),
+        ("rtt_ms", sender.round_trip.map_or(Json::Null, |time| rounded(millis(time)))),
+    ]
+}
+
+fn udp_result(report: &TestReport, udp: UdpSettings, direction: Direction) -> Json {
+    let duration = report.settings.duration();
+    let streams = report.results.udp_streams(direction);
+    let mut members = udp_members(udp, &total_udp(&streams), duration);
+    let streams = streams.iter().map(|stream| Json::Object(udp_members(udp, stream, duration))).collect();
+    members.push(("streams", Json::List(streams)));
+    Json::Object(members)
+}
+
+fn udp_members(udp: UdpSettings, measured: &UdpReport, duration: Duration) -> Vec<(&'static str, Json)> {
     let sent = measured.sent();
     let sent_bytes = sent.saturating_mul(udp.payload_bytes.into());
-    Json::Object(vec![
+    vec![
         ("bytes", Json::Integer(measured.received_bytes)),
         rate(measured.received_bytes, duration),
         ("sent_bits_per_second", Json::Number(bits_per_second(sent_bytes, duration).round())),
@@ -80,7 +112,7 @@ fn udp_result(udp: UdpSettings, measured: &UdpReport, duration: Duration) -> Jso
         ("packets_reordered", Json::Integer(measured.reordered)),
         ("packets_duplicated", Json::Integer(measured.duplicates)),
         ("jitter_ms", rounded(millis(measured.jitter))),
-    ])
+    ]
 }
 
 fn latency(report: &TestReport) -> Json {

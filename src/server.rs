@@ -10,15 +10,16 @@ use crate::cli::ServerOptions;
 use crate::connection::{Control, prepare, read_message};
 use crate::error::{Error, Result};
 use crate::flow::Side;
-use crate::format::{self, total_bytes};
+use crate::format;
 use crate::key::Key;
 use crate::latency::Pinger;
 use crate::protocol::{self, AbortReason, Message, OPENING_LENGTH, Opening, Rejection};
 use crate::random::session_token;
-use crate::session::{self, Media, Results};
-use crate::settings::{TestSettings, Transport};
-use crate::tcp::DataStream;
-use crate::udp::{UdpChannel, bind_server_socket};
+use crate::session::results::{Results, total_tcp, total_udp};
+use crate::session::{self, Media};
+use crate::settings::{Direction, TcpSettings, TestSettings, Transport};
+use crate::tcp::{DataStream, set_buffers};
+use crate::udp::{Ends, UdpChannel, bind_server_socket};
 use admission::{Admission, Admitted, HANDSHAKE_LIMIT, reject};
 use joins::{Booking, JoinDesk, Joined};
 use log::Log;
@@ -126,7 +127,8 @@ fn serve_test(stream: TcpStream, admitted: &Admitted, join_desk: &Arc<JoinDesk>)
         Transport::Udp(udp) => {
             let socket =
                 bind_server_socket(&stream).map_err(|_| reject(&stream, Rejection::UdpUnavailable))?;
-            Some(UdpChannel { socket, token, settings: udp })
+            let ends = Ends::Server { socket, clients: Vec::new() };
+            Some(UdpChannel { ends, token, settings: udp, parallel: settings.parallel })
         }
     };
     let booking = JoinDesk::book(join_desk, token);
@@ -151,17 +153,20 @@ fn run_test(
     answer_idle_pings(control)?;
     let mut stream_slots = Vec::new();
     let media = match udp_channel {
-        Some(channel) => {
-            channel.await_hello(control)?;
+        Some(mut channel) => {
+            channel.await_hellos(control)?;
             Media::Udp(channel)
         }
         None => {
-            let (streams, slots) = booking
+            let (streams, slots): (Vec<DataStream>, _) = booking
                 .collect(control, settings)?
                 .into_iter()
                 .map(|joined| (joined.data, joined.slot))
                 .unzip();
             stream_slots = slots;
+            if let Transport::Tcp(TcpSettings { buffer_bytes: Some(bytes), .. }) = settings.transport {
+                streams.iter().try_for_each(|data| set_buffers(&data.stream, bytes))?;
+            }
             Media::Tcp(streams)
         }
     };
@@ -188,20 +193,22 @@ fn answer_idle_pings(control: &mut Control) -> Result<()> {
 }
 
 fn summarize(settings: &TestSettings, results: &Results) -> String {
-    let summaries: Vec<String> = settings
-        .traffic
-        .directions()
-        .iter()
-        .map(|&direction| match results.udp.get(&direction) {
-            Some(report) => format!("UDP {direction} {} of {} packets lost", report.lost, report.sent()),
-            None => {
-                let bytes = total_bytes(&results.tcp_bytes(direction));
-                format!(
-                    "TCP {direction} {}",
-                    format::rate(format::bits_per_second(bytes, settings.duration()))
-                )
-            }
-        })
-        .collect();
+    let directions = settings.traffic.directions().iter();
+    let summaries: Vec<String> =
+        directions.map(|&direction| summarize_direction(settings, results, direction)).collect();
     summaries.join(", ")
+}
+
+fn summarize_direction(settings: &TestSettings, results: &Results, direction: Direction) -> String {
+    match settings.transport {
+        Transport::Tcp(_) => {
+            let total = total_tcp(&results.tcp_streams(direction));
+            let speed = format::bits_per_second(total.timed, total.elapsed);
+            format!("TCP {direction} {}", format::rate(speed))
+        }
+        Transport::Udp(_) => {
+            let total = total_udp(&results.udp_streams(direction));
+            format!("UDP {direction} {} of {} packets lost", total.lost, total.sent())
+        }
+    }
 }

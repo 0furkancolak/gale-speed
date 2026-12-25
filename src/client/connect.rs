@@ -4,6 +4,8 @@ use std::io;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
+use socket2::{Domain, Socket, Type};
+
 use crate::cli::Target;
 use crate::connection::{prepare, read_message, send_message};
 use crate::error::{Error, Result};
@@ -12,6 +14,7 @@ use crate::key::Key;
 use crate::protocol::{self, Access, RESPONSE_LENGTH, Response};
 use crate::random::nonce;
 use crate::settings::TestSettings;
+use crate::tcp::set_buffers;
 
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
 /// Restarts with every message about the queue, so a silent server is noticed.
@@ -88,7 +91,7 @@ fn connect(host: &str, port: u16) -> Result<TcpStream> {
         (host, port).to_socket_addrs().map_err(|source| Error::Resolve { host: host.to_owned(), source })?;
     let mut last_failure = io::Error::new(io::ErrorKind::NotFound, "the host has no address");
     for address in addresses {
-        match connect_address(&address) {
+        match connect_address(&address, None) {
             Ok(stream) => return Ok(stream),
             Err(error) => last_failure = error,
         }
@@ -96,8 +99,13 @@ fn connect(host: &str, port: u16) -> Result<TcpStream> {
     Err(Error::Connect { host: host.to_owned(), source: last_failure })
 }
 
-pub fn connect_address(address: &SocketAddr) -> io::Result<TcpStream> {
-    let stream = TcpStream::connect_timeout(address, CONNECT_LIMIT)?;
+pub fn connect_address(address: &SocketAddr, buffer_bytes: Option<u32>) -> io::Result<TcpStream> {
+    let socket = Socket::new(Domain::for_address(*address), Type::STREAM, None)?;
+    if let Some(bytes) = buffer_bytes {
+        set_buffers(&socket, bytes)?;
+    }
+    socket.connect_timeout(&(*address).into(), CONNECT_LIMIT)?;
+    let stream = TcpStream::from(socket);
     prepare(&stream)?;
     Ok(stream)
 }

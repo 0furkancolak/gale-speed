@@ -107,7 +107,7 @@ impl RawTest {
     pub fn open_udp(&mut self, server: &RunningServer) -> UdpSocket {
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
         socket.connect(server.address).unwrap();
-        socket.send(&hello(self.token)).unwrap();
+        socket.send(&hello(self.token, 0)).unwrap();
         assert_eq!(self.next_message(), Message::Start);
         socket
     }

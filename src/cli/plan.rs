@@ -1,7 +1,9 @@
 //! Options that say what to measure.
 
 use super::values::{Arguments, parse_scaled, parse_value, required};
-use crate::settings::{Direction, TcpSettings, TestSettings, Traffic, Transport, UdpSettings};
+use crate::settings::{
+    DURATION_LIMITS_SECS, Direction, TcpSettings, TestSettings, Traffic, Transport, UdpSettings,
+};
 
 const DEFAULT_RATE_BPS: u64 = 10_000_000;
 /// Fits the smallest MTU that IPv6 guarantees, so packets are not fragmented.
@@ -59,6 +61,8 @@ pub struct PlanFlags {
     parallel: u8,
     uses_udp: bool,
     rate_bps: Option<u64>,
+    buffer_bytes: Option<u64>,
+    amount_bytes: Option<u64>,
     payload_bytes: Option<u16>,
 }
 
@@ -71,6 +75,8 @@ impl PlanFlags {
             parallel: 1,
             uses_udp: false,
             rate_bps: None,
+            buffer_bytes: None,
+            amount_bytes: None,
             payload_bytes: None,
         }
     }
@@ -79,11 +85,13 @@ impl PlanFlags {
     pub fn accept(&mut self, name: &str, rest: &mut Arguments) -> Result<bool, String> {
         match name {
             "--direction" => self.direction = parse_direction(rest.next())?,
-            "--duration" => self.duration_secs = Some(parse_value(name, rest.next())?),
+            "--duration" | "--time" => self.duration_secs = Some(parse_value(name, rest.next())?),
             "--omit" => self.omit_secs = parse_value(name, rest.next())?,
             "--parallel" => self.parallel = parse_value(name, rest.next())?,
             "--udp" => self.uses_udp = true,
             "--rate" => self.rate_bps = Some(parse_scaled(name, rest.next())?),
+            "--buffer" => self.buffer_bytes = Some(parse_scaled(name, rest.next())?),
+            "--bytes" => self.amount_bytes = Some(parse_scaled(name, rest.next())?),
             "--payload" => self.payload_bytes = Some(parse_value(name, rest.next())?),
             _ => return Ok(false),
         }
@@ -93,7 +101,10 @@ impl PlanFlags {
     pub fn finish(self, default_duration_secs: u16) -> Result<TestPlan, String> {
         let plan = TestPlan {
             direction: self.direction,
-            duration_secs: self.duration_secs.unwrap_or(default_duration_secs),
+            duration_secs: self.duration_secs.unwrap_or(match self.amount_bytes {
+                Some(_) => *DURATION_LIMITS_SECS.end(),
+                None => default_duration_secs,
+            }),
             omit_secs: self.omit_secs,
             parallel: self.parallel,
             transport: self.transport()?,
@@ -104,15 +115,23 @@ impl PlanFlags {
 
     fn transport(&self) -> Result<Transport, String> {
         if self.uses_udp {
+            if self.buffer_bytes.is_some() || self.amount_bytes.is_some() {
+                return Err("--buffer and --bytes are only available for TCP".to_owned());
+            }
             return Ok(Transport::Udp(UdpSettings {
                 rate_bps: self.rate_bps.unwrap_or(DEFAULT_RATE_BPS),
                 payload_bytes: self.payload_bytes.unwrap_or(DEFAULT_PAYLOAD_BYTES),
             }));
         }
-        if self.rate_bps.is_some() || self.payload_bytes.is_some() {
-            return Err("--rate and --payload need --udp".to_owned());
+        if self.payload_bytes.is_some() {
+            return Err("--payload needs --udp".to_owned());
         }
-        Ok(Transport::Tcp(TcpSettings::default()))
+        let buffer_bytes = self.buffer_bytes.map(|bytes| u32::try_from(bytes).unwrap_or(u32::MAX));
+        Ok(Transport::Tcp(TcpSettings {
+            rate_bps: self.rate_bps,
+            buffer_bytes,
+            amount_bytes: self.amount_bytes,
+        }))
     }
 }
 

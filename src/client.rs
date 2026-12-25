@@ -9,13 +9,13 @@ use crate::error::{Error, Result};
 use crate::flow::Side;
 use crate::key::Key;
 use crate::latency::Pinger;
-use crate::progress::Interval;
+use crate::progress::Progress;
 use crate::protocol::{self, Join, Message};
 use crate::report::{self, TestReport};
 use crate::session::{self, Media};
 use crate::settings::{TestSettings, Transport, UdpSettings};
 use crate::tcp::DataStream;
-use crate::udp::{UdpChannel, connect_client_socket};
+use crate::udp::{Ends, UdpChannel, connect_client_socket};
 use connect::{Admitted, connect_address};
 
 mod connect;
@@ -65,12 +65,14 @@ fn run_test(
     let media = open_media(&mut control, &settings, token, &mut pinger)?;
 
     let mut intervals = Vec::new();
-    let mut on_interval = |interval: Interval| {
-        print_line(output, &report::interval_line(&settings, &interval))?;
-        intervals.push(interval);
+    let mut on_progress = |progress: Progress| {
+        if let Progress::Interval(interval) = progress {
+            print_line(output, &report::interval_line(&settings, &interval))?;
+            intervals.push(interval);
+        }
         Ok(())
     };
-    let results = session::run(&mut control, &settings, Side::Client, &media, &mut pinger, &mut on_interval)?;
+    let results = session::run(&mut control, &settings, Side::Client, &media, &mut pinger, &mut on_progress)?;
     let report = TestReport {
         settings,
         server,
@@ -97,16 +99,20 @@ fn open_media(
             await_start(control, pinger, || Ok(()), timeout)?;
             Ok(Media::Tcp(streams))
         }
-        Transport::Udp(udp) => open_udp(control, udp, token, pinger).map(Media::Udp),
+        Transport::Udp(udp) => open_udp(control, udp, settings.parallel, token, pinger).map(Media::Udp),
     }
 }
 
 fn open_streams(control: &Control, settings: &TestSettings, token: u64) -> Result<Vec<DataStream>> {
     let server = control.stream().peer_addr()?;
+    let buffer_bytes = match settings.transport {
+        Transport::Tcp(tcp) => tcp.buffer_bytes,
+        Transport::Udp(_) => None,
+    };
     let mut streams = Vec::new();
     for &direction in settings.traffic.directions() {
         for index in 0..settings.parallel {
-            let stream = connect_address(&server)
+            let stream = connect_address(&server, buffer_bytes)
                 .map_err(|source| Error::Connect { host: server.to_string(), source })?;
             send_message(&stream, &protocol::encode_join(&Join { token, direction, index }))?;
             streams.push(DataStream { direction, index, stream });
@@ -118,13 +124,15 @@ fn open_streams(control: &Control, settings: &TestSettings, token: u64) -> Resul
 fn open_udp(
     control: &mut Control,
     settings: UdpSettings,
+    parallel: u8,
     token: u64,
     pinger: &mut Pinger,
 ) -> Result<UdpChannel> {
-    let socket = connect_client_socket(control.stream())?;
-    let channel = UdpChannel { socket, token, settings };
+    let sockets = (0..parallel).map(|_| connect_client_socket(control.stream()));
+    let ends = Ends::Client(sockets.collect::<io::Result<_>>()?);
+    let channel = UdpChannel { ends, token, settings, parallel };
     let timeout = Error::Timeout("reaching the server over UDP (is a firewall blocking the port?)");
-    await_start(control, pinger, || channel.send_hello(), timeout)?;
+    await_start(control, pinger, || channel.send_hellos(), timeout)?;
     Ok(channel)
 }
 
@@ -143,7 +151,9 @@ fn await_start(
             match control.poll()? {
                 Some(Message::Start) => return Ok(()),
                 // Answers to idle pings may still be on their way.
-                Some(Message::Pong(id)) => pinger.record_pong(id, Instant::now())?,
+                Some(Message::Pong(id)) => {
+                    pinger.record_pong(id, Instant::now())?;
+                }
                 Some(_) => return Err(Error::InvalidMessage("not expected before the test starts")),
                 None => {}
             }

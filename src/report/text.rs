@@ -1,11 +1,12 @@
 use std::net::SocketAddr;
 
 use super::{TestReport, millis, title};
-use crate::format::{self, total_bytes};
+use crate::format;
 use crate::latency::LatencySummary;
 use crate::progress::Interval;
-use crate::protocol::UdpReport;
-use crate::settings::{Direction, TestSettings, Traffic, Transport, UdpSettings};
+use crate::protocol::{SenderStats, TcpReport, UdpReport};
+use crate::session::results::{total_senders, total_tcp, total_udp};
+use crate::settings::{Direction, TcpSettings, TestSettings, Traffic, Transport, UdpSettings};
 
 pub fn heading(settings: &TestSettings, server: SocketAddr) -> String {
     let traffic = match settings.traffic {
@@ -19,12 +20,26 @@ pub fn heading(settings: &TestSettings, server: SocketAddr) -> String {
     if settings.parallel > 1 {
         details.push(format!(", {} parallel streams", settings.parallel));
     }
-    if let Transport::Udp(udp) = settings.transport {
-        let target = format::rate(udp.rate_bps as f64);
-        details.push(format!(", target {target}, {} byte packets", udp.payload_bytes));
-    }
+    details.extend(transport_details(settings.transport));
     let (transport, duration) = (settings.transport, settings.duration_secs);
-    format!("{transport} {traffic} with {server}, {duration} s{}", details.concat())
+    let length = match settings.transport.amount_bytes() {
+        Some(amount) => format!("{} in at most {duration} s", format::size(amount)),
+        None => format!("{duration} s"),
+    };
+    format!("{transport} {traffic} with {server}, {length}{}", details.concat())
+}
+
+fn transport_details(transport: Transport) -> Vec<String> {
+    let target = |rate_bps: u64| format!(", target {}", format::rate(rate_bps as f64));
+    match transport {
+        Transport::Udp(udp) => {
+            vec![target(udp.rate_bps), format!(", {} byte packets", udp.payload_bytes)]
+        }
+        Transport::Tcp(tcp) => {
+            let buffer = |bytes| format!(", {} buffers", format::size(u64::from(bytes)));
+            [tcp.rate_bps.map(target), tcp.buffer_bytes.map(buffer)].into_iter().flatten().collect()
+        }
+    }
 }
 
 pub fn queue_line(position: u64) -> String {
@@ -65,49 +80,73 @@ pub fn summary(report: &TestReport) -> Vec<String> {
 }
 
 fn direction_summary(report: &TestReport, direction: Direction) -> Vec<String> {
-    match (report.settings.transport, report.results.udp.get(&direction)) {
-        (Transport::Udp(udp), Some(udp_report)) => udp_summary(report, udp, udp_report),
-        _ => tcp_summary(report, &report.results.tcp_bytes(direction)),
+    match report.settings.transport {
+        Transport::Tcp(tcp) => tcp_summary(report, tcp, direction),
+        Transport::Udp(udp) => udp_summary(report, udp, direction),
     }
 }
 
-fn tcp_summary(report: &TestReport, streams: &[u64]) -> Vec<String> {
-    let duration = report.settings.duration();
-    let describe = |bytes: u64| {
-        let speed = format::rate(format::bits_per_second(bytes, duration));
-        format!("{} received in {:.2} s, {speed}", format::size(bytes), duration.as_secs_f64())
-    };
+fn tcp_summary(report: &TestReport, tcp: TcpSettings, direction: Direction) -> Vec<String> {
+    let (streams, senders) = (report.results.tcp_streams(direction), report.results.senders(direction));
     let mut lines = Vec::new();
     if streams.len() > 1 {
-        let numbered = streams.iter().zip(1..);
-        lines.extend(numbered.map(|(bytes, number)| format!("  Stream {number}: {}", describe(*bytes))));
+        let numbered = streams.iter().zip(&senders).zip(1..);
+        lines.extend(numbered.map(|((stream, sender), number)| {
+            format!("  Stream {number}: {}{}", describe_tcp(stream), describe_sender(sender))
+        }));
     }
-    lines.push(format!("  Summary: {}", describe(total_bytes(streams))));
+    let total = total_tcp(&streams);
+    lines.push(format!("  Summary: {}", describe_tcp(&total)));
+    let sender = describe_sender(&total_senders(&senders));
+    if !sender.is_empty() {
+        lines.push(format!("  Sender's system: {}", sender.trim_start_matches([',', ' '])));
+    }
+    if tcp.amount_bytes.is_some_and(|amount| total.arrived < amount) {
+        lines.push("  The time ran out before everything had arrived".to_owned());
+    }
     lines
 }
 
-fn udp_summary(report: &TestReport, udp: UdpSettings, measured: &UdpReport) -> Vec<String> {
-    let duration = report.settings.duration();
-    let sent = measured.sent();
-    let sent_bytes = sent.saturating_mul(udp.payload_bytes.into());
-    vec![
-        format!(
-            "  Summary: {} sent, {} received",
-            format::rate(format::bits_per_second(sent_bytes, duration)),
-            format::rate(format::bits_per_second(measured.received_bytes, duration)),
-        ),
-        format!(
-            "  Lost {} of {sent} packets ({:.2}%)",
-            measured.lost,
-            format::percentage(measured.lost, sent),
-        ),
+fn describe_tcp(measured: &TcpReport) -> String {
+    let speed = format::rate(format::bits_per_second(measured.timed, measured.elapsed));
+    let seconds = measured.elapsed.as_secs_f64();
+    format!("{} received in {seconds:.2} s, {speed}", format::size(measured.arrived))
+}
+
+/// Starts with a comma, or is empty where the system gave no numbers.
+fn describe_sender(sender: &SenderStats) -> String {
+    let retransmits = sender.retransmits.map(|count| format!(", {count} retransmitted"));
+    let round_trip = sender.round_trip.map(|time| format!(", RTT {:.2} ms", millis(time)));
+    [retransmits, round_trip].into_iter().flatten().collect()
+}
+
+fn udp_summary(report: &TestReport, udp: UdpSettings, direction: Direction) -> Vec<String> {
+    let streams = report.results.udp_streams(direction);
+    let mut lines = Vec::new();
+    if streams.len() > 1 {
+        lines.extend(streams.iter().zip(1..).map(|(stream, number)| {
+            format!("  Stream {number}: {}, jitter {:.3} ms", describe_loss(stream), millis(stream.jitter))
+        }));
+    }
+    let total = total_udp(&streams);
+    let speed = |bytes| format::rate(format::bits_per_second(bytes, report.settings.duration()));
+    let sent_bytes = total.sent().saturating_mul(udp.payload_bytes.into());
+    lines.extend([
+        format!("  Summary: {} sent, {} received", speed(sent_bytes), speed(total.received_bytes)),
+        format!("  {}", describe_loss(&total)),
         format!(
             "  Reordered {}, duplicates {}, jitter {:.3} ms",
-            measured.reordered,
-            measured.duplicates,
-            millis(measured.jitter),
+            total.reordered,
+            total.duplicates,
+            millis(total.jitter),
         ),
-    ]
+    ]);
+    lines
+}
+
+fn describe_loss(measured: &UdpReport) -> String {
+    let sent = measured.sent();
+    format!("Lost {} of {sent} packets ({:.2}%)", measured.lost, format::percentage(measured.lost, sent))
 }
 
 fn latency_lines(report: &TestReport) -> Vec<String> {

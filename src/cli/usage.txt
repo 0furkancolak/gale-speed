@@ -4,8 +4,9 @@ Usage:
                    [--max-wait SECONDS] [--max-duration SECONDS]
   gale-speed client HOST [--port PORT] [--key-file FILE]
                    [--direction each|upload|download|both]
-                   [--duration SECONDS] [--omit SECONDS] [--parallel STREAMS]
-                   [--udp [--rate RATE] [--payload BYTES]] [--json]
+                   [--time SECONDS] [--omit SECONDS] [--bytes AMOUNT]
+                   [--parallel STREAMS] [--rate RATE] [--buffer BYTES]
+                   [--udp [--payload BYTES]] [--json]
 
 Server options:
   --bind ADDRESS       address to listen on (default 127.0.0.1, all: 0.0.0.0)
@@ -19,11 +20,15 @@ Client options:
   --direction WAY      each: upload, then download (default)
                        upload, download: only this one
                        both: upload and download at the same time
-  --duration SECONDS   measured time of each test, 1 to 300 (default 10)
+  --time SECONDS       measured time of each test, 1 to 300 (default 10). Also --duration
+  --bytes AMOUNT       end once this much has arrived per direction, such as 500M, 2G.
+                       --time is then the limit (default 300). TCP only
   --omit SECONDS       extra time before it that is not counted, 0 to 60 (default 0)
-  --parallel STREAMS   TCP streams per direction, 1 to 16 (default 1)
+  --parallel STREAMS   streams per direction, 1 to 16 (default 1)
   --udp                measure UDP loss, reordering and jitter instead of TCP speed
-  --rate RATE          UDP target in bits per second, such as 500K, 20M, 1G (default 10M)
+  --rate RATE          target per direction in bits per second, such as 500K, 20M, 1G
+                       (default: 10M for UDP, no limit for TCP)
+  --buffer BYTES       size of the TCP socket buffers, 4K to 64M (default: system)
   --payload BYTES      UDP payload size, 64 to 8972 (default 1200)
   --json               print one JSON document at the end instead of text
 

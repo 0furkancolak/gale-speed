@@ -1,4 +1,4 @@
-//! Splits a running flow into intervals of one second.
+//! What a running test shows, and flows split into intervals.
 
 use std::time::{Duration, Instant};
 
@@ -8,7 +8,10 @@ use crate::settings::Direction;
 #[cfg(test)]
 mod tests;
 
-const INTERVAL_SECS: u64 = 1;
+/// The intervals that are reported.
+pub const REPORT_STEP: Duration = Duration::from_secs(1);
+/// Finer ones for the live screen.
+pub const SAMPLE_STEP: Duration = Duration::from_millis(250);
 /// A leftover shorter than this gives a meaningless rate, so it gets no interval of its own.
 const SHORTEST_FINAL_INTERVAL: Duration = Duration::from_millis(200);
 
@@ -21,25 +24,39 @@ pub struct Interval {
     pub is_omitted: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Progress {
+    Interval(Interval),
+    Sample(Interval),
+    /// A ping was answered under load.
+    RoundTrip(Duration),
+}
+
 /// Follows one flow. Once its time has passed the last interval is returned and the rest is
 /// ignored, so a receiver may linger for late packets without causing empty intervals.
-#[derive(Default)]
 pub struct IntervalTracker {
+    step: Duration,
     from: Duration,
     bytes_before: u64,
     is_finished: bool,
 }
 
 impl IntervalTracker {
+    pub fn new(step: Duration) -> Self {
+        Self { step, from: Duration::ZERO, bytes_before: 0, is_finished: false }
+    }
+
     pub fn poll(&mut self, flow: &Flow, now: Instant) -> Option<Interval> {
         let elapsed = now.saturating_duration_since(flow.started_at()?);
-        let to = elapsed.min(flow.total);
-        if self.is_finished || !self.is_due(to, flow.total) {
+        let end = flow.length();
+        // A flow that ended early may have done so just before the previous poll.
+        let to = elapsed.min(end).max(self.from);
+        if self.is_finished || !self.is_due(to, end) {
             return None;
         }
-        self.is_finished = to == flow.total;
+        self.is_finished = to >= end;
         let length = to - self.from;
-        if self.is_finished && length < SHORTEST_FINAL_INTERVAL {
+        if self.is_finished && length < SHORTEST_FINAL_INTERVAL.min(self.step) {
             return None;
         }
         let bytes_now = flow.bytes();
@@ -55,8 +72,9 @@ impl IntervalTracker {
         Some(interval)
     }
 
-    /// Intervals end on whole seconds of the test, so small delays do not add up.
-    fn is_due(&self, to: Duration, total: Duration) -> bool {
-        to == total || to.as_secs() >= self.from.as_secs() + INTERVAL_SECS
+    /// Intervals end on whole steps of the test, so small delays do not add up.
+    fn is_due(&self, to: Duration, end: Duration) -> bool {
+        let steps = |time: Duration| time.as_nanos() / self.step.as_nanos();
+        to >= end || steps(to) > steps(self.from)
     }
 }

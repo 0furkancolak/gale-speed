@@ -29,10 +29,6 @@ pub fn percentage(part: u64, whole: u64) -> f64 {
     part as f64 * 100.0 / whole as f64
 }
 
-pub fn total_bytes(streams: &[u64]) -> u64 {
-    streams.iter().fold(0, |sum, bytes| sum.saturating_add(*bytes))
-}
-
 fn scaled(mut value: f64, units: &[&str]) -> String {
     let mut remaining_units = units.iter();
     let mut unit = remaining_units.next().copied().unwrap_or_default();

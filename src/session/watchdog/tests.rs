@@ -90,3 +90,20 @@ fn time_after_the_test_is_not_watched() {
     let short = TestSettings { duration_secs: 3, ..settings(TCP, UPLOAD) };
     assert_eq!(seconds_until_stalled(short, |_, _, _| {}), NEVER);
 }
+
+#[test]
+fn a_finished_amount_still_needs_messages() {
+    let amount = Transport::Tcp(TcpSettings { amount_bytes: Some(1), ..TcpSettings::default() });
+    let finish = |flows: &[Flow]| {
+        if !flows[0].has_ended_early() {
+            flows[0].finish_stream();
+        }
+    };
+    let silent = seconds_until_stalled(settings(amount, DOWNLOAD), |flows, _, _| finish(flows));
+    assert_eq!(silent, 6);
+    let alive = seconds_until_stalled(settings(amount, DOWNLOAD), |flows, watchdog, now| {
+        finish(flows);
+        watchdog.note_message(now);
+    });
+    assert_eq!(alive, NEVER);
+}

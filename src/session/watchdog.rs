@@ -19,8 +19,9 @@ pub struct Watchdog {
     limit: Duration,
     /// One entry per flow, in the same order.
     progress: Vec<Progress>,
-    /// Only set where the control connection is the sole sign of life: a UDP sender cannot
-    /// see whether its peer still listens, but a healthy client keeps pinging.
+    /// Only set where the control connection can be the sole sign of life, because a healthy
+    /// client keeps pinging and gets answers. A UDP sender cannot see whether its peer still
+    /// listens, and a sender of a fixed amount is done before everything has arrived.
     last_message_at: Option<Instant>,
     start: Instant,
 }
@@ -36,9 +37,10 @@ impl Watchdog {
         let is_udp = matches!(settings.transport, Transport::Udp(_));
         let is_visible = |flow: &Flow| !is_udp || flow.role == Role::Receiver;
         let has_client_data = settings.traffic.includes(Direction::Upload);
-        let needs_messages = is_udp && side == Side::Server && !has_client_data;
+        let is_blind_server = is_udp && side == Side::Server && !has_client_data;
+        let needs_messages = is_blind_server || settings.transport.amount_bytes().is_some();
         Self {
-            limit: idle_limit(settings.transport),
+            limit: idle_limit(settings),
             progress: flows
                 .iter()
                 .map(|flow| Progress { bytes: 0, at: start, is_visible: is_visible(flow) })
@@ -62,7 +64,8 @@ impl Watchdog {
             }
             progress.update(flow.bytes(), now);
             let is_silent = self.last_message_at.is_some_and(|last| now.duration_since(last) > self.limit);
-            if is_silent || progress.is_stuck(now, self.limit) {
+            let is_stuck = !flow.has_ended_early() && progress.is_stuck(now, self.limit);
+            if is_silent || is_stuck {
                 return Err(Error::Stalled);
             }
         }
@@ -83,12 +86,14 @@ impl Progress {
     }
 }
 
-fn idle_limit(transport: Transport) -> Duration {
-    match transport {
+fn idle_limit(settings: &TestSettings) -> Duration {
+    match settings.transport {
         Transport::Tcp(_) => IDLE_LIMIT,
         Transport::Udp(udp) => {
             let packet_secs = f64::from(udp.payload_bytes) * 8.0 / udp.rate_bps as f64;
-            IDLE_LIMIT + Duration::from_secs_f64(packet_secs * MISSING_PACKETS)
+            // Streams may all send at the same moment and then pause together.
+            let pause_secs = packet_secs * f64::from(settings.parallel);
+            IDLE_LIMIT + Duration::from_secs_f64(pause_secs * MISSING_PACKETS)
         }
     }
 }

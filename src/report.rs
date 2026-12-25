@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::latency::LatencySummary;
 use crate::progress::Interval;
-use crate::session::Results;
+use crate::session::results::Results;
 use crate::settings::{Direction, TestSettings};
 
 mod json;

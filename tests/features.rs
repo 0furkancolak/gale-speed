@@ -143,3 +143,74 @@ fn works_over_ipv6() {
         assert!(number(&result["tests"][0]["download"]["bytes"]) > 0.0);
     }
 }
+
+#[test]
+fn parallel_udp_streams_share_the_rate() {
+    let server = RunningServer::start();
+    let options = ["--udp", "--parallel", "4", "--rate", "4M", "--payload", "1000", "--duration", "2"];
+    let test = &run_json(&server, &[&options[..], &["--direction", "both"]].concat())["tests"][0];
+    for direction in ["upload", "download"] {
+        let streams = test[direction]["streams"].as_array().unwrap();
+        assert_eq!(streams.len(), 4);
+        for stream in streams {
+            let sent = stream["packets_sent"].as_u64().unwrap();
+            assert!((225..=250).contains(&sent), "{test}");
+        }
+        let sum: u64 = streams.iter().map(|stream| stream["packets_received"].as_u64().unwrap()).sum();
+        assert_eq!(test[direction]["packets_received"], sum);
+    }
+}
+
+#[test]
+fn tcp_keeps_the_target_rate() {
+    let server = RunningServer::start();
+    for parallel in ["1", "3"] {
+        let options = ["--rate", "20M", "--parallel", parallel, "--duration", "2", "--direction", "both"];
+        let test = &run_json(&server, &options)["tests"][0];
+        for direction in ["upload", "download"] {
+            let speed = number(&test[direction]["bits_per_second"]);
+            assert!((18e6..=20.5e6).contains(&speed), "{test}");
+        }
+    }
+}
+
+#[test]
+fn a_fixed_amount_arrives_completely_and_ends_the_test() {
+    let server = RunningServer::start();
+    for direction in ["upload", "download"] {
+        let options = ["--bytes", "5000001", "--parallel", "2", "--rate", "40M", "--direction", direction];
+        let started = std::time::Instant::now();
+        let test = &run_json(&server, &options)["tests"][0];
+        assert!(started.elapsed().as_secs() < 10);
+        assert_eq!(test[direction]["bytes"], 5_000_001);
+        let seconds = number(&test[direction]["seconds"]);
+        assert!((0.9..1.5).contains(&seconds), "{test}");
+    }
+}
+
+#[test]
+fn an_amount_that_does_not_fit_the_time_is_reported_as_such() {
+    let server = RunningServer::start();
+    let options = ["--bytes", "10M", "--rate", "1M", "--time", "1", "--direction", "download"];
+    let output = run_client(server.address, &options);
+    assert_success(&output);
+    assert!(stdout(&output).contains("time ran out"), "{}", stdout(&output));
+}
+
+#[test]
+fn the_system_tells_retransmissions_and_round_trip_time() {
+    let server = RunningServer::start();
+    let test = &run_json(&server, &["--duration", "1", "--direction", "both"])["tests"][0];
+    for direction in ["upload", "download"] {
+        assert!(test[direction]["retransmits"].is_u64(), "{test}");
+        assert!(number(&test[direction]["rtt_ms"]) > 0.0, "{test}");
+    }
+}
+
+#[test]
+fn a_small_buffer_is_accepted() {
+    let server = RunningServer::start();
+    let test = &run_json(&server, &["--buffer", "16K", "--duration", "1", "--direction", "both"])["tests"][0];
+    assert_eq!(test["buffer_bytes"], 16_000);
+    assert!(number(&test["download"]["bytes"]) > 0.0);
+}
