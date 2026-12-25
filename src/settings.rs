@@ -14,7 +14,7 @@ pub const PARALLEL_LIMITS: RangeInclusive<u8> = 1..=16;
 /// a smaller share would leave nothing to calculate a speed from.
 pub const LEAST_STREAM_AMOUNT_BYTES: u64 = 1_000_000;
 pub const MOST_AMOUNT_BYTES: u64 = 1_000_000_000_000;
-pub const BUFFER_LIMITS_BYTES: RangeInclusive<u32> = 4096..=67_108_864;
+pub const BUFFER_LIMITS_BYTES: RangeInclusive<u32> = 4_000..=67_108_864;
 pub const RATE_LIMITS_BPS: RangeInclusive<u64> = 10_000..=10_000_000_000;
 /// The upper bound is the largest payload of a 9000 byte jumbo frame.
 pub const PAYLOAD_LIMITS_BYTES: RangeInclusive<u16> = 64..=8972;
@@ -130,7 +130,7 @@ impl TcpSettings {
             return Err(RATE_VIOLATION);
         }
         if self.buffer_bytes.is_some_and(|size| !BUFFER_LIMITS_BYTES.contains(&size)) {
-            return Err("buffer must be between 4K and 64M (4096 to 67108864 bytes)");
+            return Err("buffer must be between 4K and 64M (4000 to 67108864 bytes)");
         }
         let amount_limits = LEAST_STREAM_AMOUNT_BYTES * u64::from(streams)..=MOST_AMOUNT_BYTES;
         if self.amount_bytes.is_some_and(|amount| !amount_limits.contains(&amount)) {

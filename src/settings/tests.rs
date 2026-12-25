@@ -20,7 +20,8 @@ fn udp_test(rate_bps: u64, payload_bytes: u16) -> TestSettings {
 
 #[test]
 fn accepts_values_on_the_limits() {
-    let tcp = TcpSettings { rate_bps: Some(10_000), buffer_bytes: Some(4096), amount_bytes: Some(1_000_000) };
+    let tcp =
+        TcpSettings { rate_bps: Some(10_000), buffer_bytes: Some(4_000), amount_bytes: Some(1_000_000) };
     for settings in [
         tcp_test(1),
         tcp_test(300),
@@ -42,7 +43,7 @@ fn rejects_values_outside_the_limits() {
         TestSettings { parallel: 0, ..tcp_test(1) },
         TestSettings { parallel: 17, ..tcp_test(1) },
         tcp_with(TcpSettings { rate_bps: Some(9_999), ..TcpSettings::default() }),
-        tcp_with(TcpSettings { buffer_bytes: Some(4095), ..TcpSettings::default() }),
+        tcp_with(TcpSettings { buffer_bytes: Some(3_999), ..TcpSettings::default() }),
         tcp_with(TcpSettings { amount_bytes: Some(0), ..TcpSettings::default() }),
         tcp_with(TcpSettings { amount_bytes: Some(999_999), ..TcpSettings::default() }),
         TestSettings {

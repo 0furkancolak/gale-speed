@@ -89,6 +89,13 @@ fn client_reads_tcp_options() {
 }
 
 #[test]
+fn the_buffer_sizes_named_in_the_help_are_accepted() {
+    for line in ["client host --buffer 4K", "client host --buffer 64M"] {
+        assert!(parse_line(line).is_ok(), "{line}");
+    }
+}
+
+#[test]
 fn help_wins_over_everything_else() {
     assert_eq!(parse_line("client --help"), Ok(Command::Help));
 }
