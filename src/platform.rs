@@ -4,6 +4,9 @@ use std::io;
 use std::net::UdpSocket;
 use std::path::PathBuf;
 
+#[cfg(target_os = "macos")]
+use socket2::SockRef;
+
 #[cfg(target_os = "linux")]
 mod errors {
     pub const ENOBUFS: i32 = 105;
@@ -42,9 +45,12 @@ pub fn forbid_fragments(socket: &UdpSocket) -> io::Result<()> {
     Ok(())
 }
 
+/// macOS also refuses datagrams that do not fit the send buffer, which has 9216 bytes by default.
 #[cfg(target_os = "macos")]
 pub fn forbid_fragments(socket: &UdpSocket) -> io::Result<()> {
     use nix::sys::socket::{setsockopt, sockopt};
+    const LARGEST_DATAGRAM: usize = 65_535;
+    SockRef::from(socket).set_send_buffer_size(LARGEST_DATAGRAM)?;
     if socket.local_addr()?.is_ipv4() {
         setsockopt(socket, sockopt::IpDontFrag, &true)?;
     } else {

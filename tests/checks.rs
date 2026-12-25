@@ -30,8 +30,19 @@ fn ping_respects_the_limit_of_the_server() {
     assert!(stderr(&output).contains("2 seconds"), "{}", stderr(&output));
 }
 
-/// Loopback interfaces take packets of at least 16384 bytes on the supported systems, but
-/// macOS sends no datagram above 9216 bytes by default.
+/// macOS sends no datagram above 9216 bytes by default, which is less than its loopback takes.
+#[cfg(target_os = "macos")]
+#[test]
+fn path_mtu_is_that_of_the_interface_and_not_the_default_datagram_limit() {
+    for address in ["127.0.0.1", "::1"] {
+        let server = RunningServer::start_on(address);
+        let output = run("mtu", &server, &[]);
+        assert_success(&output);
+        assert!(stdout(&output).ends_with(": 16384 bytes\n"), "{}", stdout(&output));
+    }
+}
+
+/// Loopback interfaces take packets of at least 16384 bytes on the supported systems.
 #[test]
 fn path_mtu_of_the_loopback_is_large() {
     let mut server = RunningServer::start();
