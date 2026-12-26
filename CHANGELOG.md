@@ -9,6 +9,7 @@
 - Homebrew ve Scoop ile kurulum
 - macOS'ta `mtu` artık 9216 baytlık varsayılan gönderme tamponuna takılmaz, arayüzün gerçek değerini bulur.
 - `--buffer 4K`, yardımda yazdığı gibi kabul edilir.
+- `--port 0` hem TCP hem UDP için boş olan bir port seçer.
 
 ## 0.3.0
 

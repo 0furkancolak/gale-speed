@@ -1,7 +1,7 @@
 //! Accepts clients and runs one test at a time.
 
 use std::io::{self, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -40,7 +40,11 @@ const ACCEPT_RETRY_PAUSE: Duration = Duration::from_millis(100);
 
 pub fn run(options: &ServerOptions, output: &mut dyn Write) -> Result<()> {
     let key = Key::load(options.key_file.as_deref()).map_err(Error::Key)?;
-    let listener = TcpListener::bind((options.bind, options.port)).map_err(Error::Listen)?;
+    let listener = match options.port {
+        0 => listen_on_free_port(options.bind),
+        port => TcpListener::bind((options.bind, port)),
+    }
+    .map_err(Error::Listen)?;
     let address = listener.local_addr().map_err(Error::Listen)?;
     writeln!(output, "Listening on {address}").map_err(Error::Output)?;
     if let Some(port) = options.discovery_port {
@@ -59,6 +63,24 @@ pub fn run(options: &ServerOptions, output: &mut dyn Write) -> Result<()> {
         log: Log::start(io::stderr()).map_err(Error::Listen)?,
     };
     accept_forever(&listener, &shared)
+}
+
+/// Finds a port that is free for both protocols. Windows reserves whole ranges for one of them,
+/// so a free TCP port says nothing about UDP.
+pub fn listen_on_free_port(address: IpAddr) -> io::Result<TcpListener> {
+    const ATTEMPTS: usize = 20;
+    let attempt = || {
+        let udp_socket = UdpSocket::bind((address, 0))?;
+        TcpListener::bind((address, udp_socket.local_addr()?.port()))
+    };
+    let mut listener = attempt();
+    for _ in 1..ATTEMPTS {
+        if listener.is_ok() {
+            break;
+        }
+        listener = attempt();
+    }
+    listener
 }
 
 fn start_discovery(options: &ServerOptions, port: u16, test_port: u16, access: Access) -> Result<SocketAddr> {

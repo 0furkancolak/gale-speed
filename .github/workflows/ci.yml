@@ -20,9 +20,5 @@ jobs:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt; rustup default stable
-      - run: |
-          foreach ($round in 1..20) {
-            cargo test --locked --test failures > out.txt 2>&1
-            if ($LASTEXITCODE -ne 0) { Get-Content out.txt | Select-Object -Last 60; exit 1 }
-            Write-Output "round $round passed"
-          }
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked

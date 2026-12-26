@@ -3,7 +3,7 @@
 mod common;
 
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::process::Child;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -14,6 +14,7 @@ use common::{
 };
 use gale_speed::error::Error;
 use gale_speed::protocol::{self, AbortReason, Access, Join, Message, Rejection, Response};
+use gale_speed::server::listen_on_free_port;
 use gale_speed::settings::Direction;
 
 const LONG_TEST_SECS: u16 = 300;
@@ -25,7 +26,7 @@ const STALL_NOTICED: Duration = Duration::from_secs(12);
 
 /// Runs `behaviour` for a single client on a free port.
 fn fake_server(behaviour: impl FnOnce(TcpStream) + Send + 'static) -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = listen_on_free_port(Ipv4Addr::LOCALHOST.into()).unwrap();
     let address = listener.local_addr().unwrap();
     thread::spawn(move || behaviour(listener.accept().unwrap().0));
     address
