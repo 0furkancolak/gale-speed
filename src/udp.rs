@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use crate::connection::{Control, POLL_INTERVAL, is_retryable, sleep_towards};
 use crate::error::{Error, Result};
 use crate::flow::Flow;
-use crate::platform::is_send_queue_full;
+use crate::platform::{is_harmless_receive_error, is_send_queue_full};
 use crate::protocol::UdpReport;
 use crate::settings::{PAYLOAD_LIMITS_BYTES, UdpSettings, share};
 use arrivals::Arrivals;
@@ -84,10 +84,14 @@ fn bind(mut address: SocketAddr) -> io::Result<UdpSocket> {
     Ok(socket)
 }
 
+/// Whether an earlier datagram did not reach its receiver. Windows calls a refused one a reset.
 pub fn is_unreachable(error: &io::Error) -> bool {
     matches!(
         error.kind(),
-        io::ErrorKind::ConnectionRefused | io::ErrorKind::HostUnreachable | io::ErrorKind::NetworkUnreachable
+        io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::HostUnreachable
+            | io::ErrorKind::NetworkUnreachable
     )
 }
 
@@ -127,7 +131,9 @@ impl UdpChannel {
                         client.get_or_insert(source);
                     }
                 }
-                Err(error) if is_retryable(&error) => control.expect_silence()?,
+                Err(error) if is_retryable(&error) || is_harmless_receive_error(&error) => {
+                    control.expect_silence()?;
+                }
                 Err(error) => return Err(error.into()),
             }
             if let Some(all) = found.iter().copied().collect() {
@@ -245,7 +251,7 @@ impl UdpChannel {
     fn receive_datagram(&self, inlet: &Inlet, buffer: &mut [u8]) -> Result<Option<(u8, Datagram)>> {
         let (length, source) = match inlet.socket.recv_from(buffer) {
             Ok(received) => received,
-            Err(error) if is_retryable(&error) => return Ok(None),
+            Err(error) if is_retryable(&error) || is_harmless_receive_error(&error) => return Ok(None),
             Err(error) => return Err(error.into()),
         };
         if length != usize::from(self.settings.payload_bytes) {

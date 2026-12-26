@@ -21,7 +21,8 @@ const REDRAW_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Whether somebody can watch the screen and press keys.
 pub fn is_available() -> bool {
-    let is_dumb = std::env::var_os("TERM").is_none_or(|name| name == "dumb");
+    // Consoles on Windows can draw a screen and do not set this variable.
+    let is_dumb = std::env::var_os("TERM").map_or(cfg!(unix), |name| name == "dumb");
     io::stdout().is_terminal() && io::stdin().is_terminal() && !is_dumb
 }
 

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::connection::{Control, is_retryable};
 use crate::error::{Error, Result};
-use crate::platform::{forbid_fragments, is_too_long};
+use crate::platform::{forbid_fragments, is_harmless_receive_error, is_too_long};
 use crate::protocol::Message;
 use crate::udp::datagram::{self, Datagram};
 use crate::udp::is_unreachable;
@@ -135,11 +135,13 @@ pub fn answer(socket: &UdpSocket, token: u64, control: &mut Control, deadline: I
                     let _ = socket.send_to(&datagram::probe_reply(token, id), source);
                 }
             }
-            Err(error) if is_retryable(&error) => match control.poll()? {
-                Some(Message::Done) => return Ok(()),
-                Some(_) => return Err(Error::InvalidMessage("expected the end of the probes")),
-                None => {}
-            },
+            Err(error) if is_retryable(&error) || is_harmless_receive_error(&error) => {
+                match control.poll()? {
+                    Some(Message::Done) => return Ok(()),
+                    Some(_) => return Err(Error::InvalidMessage("expected the end of the probes")),
+                    None => {}
+                }
+            }
             Err(error) => return Err(error.into()),
         }
     }

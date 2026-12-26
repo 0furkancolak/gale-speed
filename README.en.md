@@ -14,7 +14,20 @@ A small command line program that measures the network between two of your own m
 
 ## Install
 
-Packages of published versions are on the [Releases](https://github.com/0furkancolak/gale-speed/releases) page: a `.zip` for Macs with Apple Silicon and a `.tar.gz` for x86-64 Linux with glibc 2.35 or newer. If Apple has not checked the Mac package, macOS blocks the program at first; you can allow it in System Settings → Privacy & Security.
+**macOS and Linux**, with [Homebrew](https://brew.sh). The Mac package runs on Apple Silicon and Intel:
+
+```sh
+brew install 0furkancolak/tap/gale-speed
+```
+
+**Windows**, with [Scoop](https://scoop.sh):
+
+```powershell
+scoop bucket add 0furkancolak https://github.com/0furkancolak/scoop-bucket
+scoop install gale-speed
+```
+
+Packages of published versions are on the [Releases](https://github.com/0furkancolak/gale-speed/releases) page: a `.zip` for Macs (Apple Silicon and Intel) and for Windows (x86-64), and a `.tar.gz` for x86-64 Linux with glibc 2.35 or newer. The Mac package is signed and approved by Apple. The Windows package is not signed, so Windows warns when a copy downloaded by hand is opened.
 
 From source, tried with Rust 1.97:
 
@@ -45,9 +58,10 @@ gale-speed compare                                      # the last two saved res
 
 ## Limits
 
-- **On macOS it was only tried over loopback** (macOS 27.3, Apple M4): TCP and UDP in both directions over `127.0.0.1` and `::1`, with byte, packet and loss counts that matched an independent counter. The machine was very busy, so no speed figures are given. Not tried there: a real network interface, a full send queue (`ENOBUFS`), a real `discover` broadcast, the macOS firewall, the live screen in Terminal.app (only in a pseudo terminal), fish completions and the published package.
+- **On macOS it was only tried over loopback** (macOS 27.3, Apple M4): TCP and UDP in both directions over `127.0.0.1` and `::1`, with byte, packet and loss counts that matched an independent counter. The machine was very busy, so no speed figures are given. Not tried there: a real network interface, a full send queue (`ENOBUFS`), a real `discover` broadcast, the macOS firewall, the live screen in Terminal.app (only in a pseudo terminal) and fish completions. The Intel half of the Mac package was tried with Rosetta, not on a real Intel Mac.
+- **On Windows nobody has used it by hand.** The tests run on a Windows Server 2022 machine of GitHub, over loopback only. The live screen, a real network, a real `discover` broadcast and the accuracy were not tried there. The program does not check who can read the `--key-file` on Windows, so it belongs in your user folder, or its access can be limited with `icacls`. There is no completion script for PowerShell. The Windows firewall may ask before it lets clients reach the server.
 - macOS gives the RTT in whole milliseconds, so the "Sender's system" RTT is coarse on short lines.
-- On macOS a second server with `--bind 0.0.0.0` starts without an error on a port where another one listens on `127.0.0.1`. Clients on the same machine then reach the one on `127.0.0.1`.
+- On macOS and Windows a second server with `--bind 0.0.0.0` starts without an error on a port where another one listens on `127.0.0.1`. Clients on the same machine then reach the one on `127.0.0.1`.
 - Not tried between two separate machines, over Wi-Fi or through NAT. Accuracy was checked on artificial lines with known rate, delay and loss on one Linux machine.
 - Nothing is encrypted. The key only decides who may start a test. Without one, everybody who reaches the server can start tests.
 - `discover` works in the local IPv4 network only.

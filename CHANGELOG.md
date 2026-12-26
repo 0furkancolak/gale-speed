@@ -1,7 +1,10 @@
 # Değişiklikler
 
-## Yayımlanmadı
+## 0.3.1
 
+- Mac paketi Intel işlemcili Mac'lerde de çalışır
+- Windows (x86_64) paketi
+- Homebrew ve Scoop ile kurulum
 - macOS'ta `mtu` artık 9216 baytlık varsayılan gönderme tamponuna takılmaz, arayüzün gerçek değerini bulur.
 - `--buffer 4K`, yardımda yazdığı gibi kabul edilir.
 

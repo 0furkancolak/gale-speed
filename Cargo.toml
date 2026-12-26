@@ -1,6 +1,6 @@
 [package]
 name = "gale-speed"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/0furkancolak/gale-speed"
@@ -26,5 +26,9 @@ rustix = { version = "1", features = ["net"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 nix = { version = "0.32", features = ["net", "socket"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }
+
+# Only `platform::forbid_fragments` for Windows has an exception, no safe crate offers that option.
 [lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"

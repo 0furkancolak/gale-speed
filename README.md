@@ -15,16 +15,29 @@
 
 ## Kurulum
 
-### Paketten
-
-Yayımlanan sürümlerin paketleri [Releases](https://github.com/0furkancolak/gale-speed/releases) sayfasındadır: Apple Silicon Mac için `.zip`, x86-64 Linux için `.tar.gz` (Ubuntu 22.04 üzerinde derlenir, glibc 2.35 veya yenisi gerekir). Programın iki makinede de bulunması gerekir.
+**macOS ve Linux**, [Homebrew](https://brew.sh) ile. Mac paketi Apple Silicon ve Intel işlemcide çalışır:
 
 ```sh
-tar -xzf gale-speed-0.3.0-x86_64-unknown-linux-gnu.tar.gz
-sudo install gale-speed-0.3.0-x86_64-unknown-linux-gnu/gale-speed /usr/local/bin/
+brew install 0furkancolak/tap/gale-speed
 ```
 
-İndirilen dosyayı aynı sayfadaki `SHA256SUMS` ile karşılaştırabilirsiniz. Mac paketi Apple tarafından onaylanmamışsa macOS programı ilk açılışta engeller; System Settings → Privacy & Security altından izin verebilirsiniz.
+**Windows**, [Scoop](https://scoop.sh) ile:
+
+```powershell
+scoop bucket add 0furkancolak https://github.com/0furkancolak/scoop-bucket
+scoop install gale-speed
+```
+
+### Paketten
+
+Yayımlanan sürümlerin paketleri [Releases](https://github.com/0furkancolak/gale-speed/releases) sayfasındadır: Mac (Apple Silicon ve Intel) ve Windows (x86-64) için `.zip`, x86-64 Linux için `.tar.gz` (Ubuntu 22.04 üzerinde derlenir, glibc 2.35 veya yenisi gerekir). Programın iki makinede de bulunması gerekir.
+
+```sh
+tar -xzf gale-speed-*-x86_64-unknown-linux-gnu.tar.gz
+sudo install gale-speed-*-x86_64-unknown-linux-gnu/gale-speed /usr/local/bin/
+```
+
+İndirilen dosyayı aynı sayfadaki `SHA256SUMS` ile karşılaştırabilirsiniz. Mac paketi imzalı ve Apple onaylıdır. Windows paketi imzasızdır, elle indirilirse Windows ilk açılışta uyarır.
 
 ### Kaynaktan
 
@@ -145,6 +158,12 @@ gale-speed server --bind 0.0.0.0 --key-file gale.key
 gale-speed client 192.168.1.20 --key-file gale.key
 ```
 
+Windows'ta program dosyanın izinlerini denetlemez. Anahtar dosyasını kullanıcı klasörünüzde tutabilir ya da erişimi kendinizle sınırlayabilirsiniz:
+
+```powershell
+icacls gale.key /inheritance:r /grant:r "${env:USERNAME}:F"
+```
+
 ### Sunucuyu bulma
 
 `gale-speed server --bind 0.0.0.0 --discoverable` ile açılan sunucuyu yerel ağda `gale-speed discover` bulur. Yayını yalnızca bu komut gönderir, sunucu da yalnızca `--discoverable` verilmişse yanıtlar. Güvenlik duvarında 5211 UDP portu da açık olmalıdır.
@@ -158,7 +177,7 @@ gale-speed compare 3 eski.json     # numara veya dosya
 gale-speed monitor 192.168.1.20 --csv hat.csv --every 600   # 10 dakikada bir kısa ölçüm
 ```
 
-Hiçbir sonuç istenmeden saklanmaz. Saklananlar Linux'ta `~/.local/share/gale-speed` (veya `$XDG_DATA_HOME`), macOS'ta `~/Library/Application Support/gale-speed` dizinindedir; yeri `GALE_SPEED_DATA_DIR` ile değiştirebilirsiniz. `monitor` her turu dosyaya ekler, başarısız turu da nedeniyle yazar ve devam eder.
+Hiçbir sonuç istenmeden saklanmaz. Saklananlar Linux'ta `~/.local/share/gale-speed` (veya `$XDG_DATA_HOME`), macOS'ta `~/Library/Application Support/gale-speed`, Windows'ta `%LOCALAPPDATA%\gale-speed` dizinindedir; yeri `GALE_SPEED_DATA_DIR` ile değiştirebilirsiniz. `monitor` her turu dosyaya ekler, başarısız turu da nedeniyle yazar ve devam eder.
 
 ### Kabuk tamamlama
 
@@ -202,14 +221,15 @@ Kod düzeni: `cli` argümanlar, `settings` sınırlar, `protocol` mesaj biçimle
 
 ### Bağımlılıklar
 
-- `hmac`, `sha2`, `getrandom`: anahtar kanıtı ve rastgele sayılar. `ratatui`: canlı ekran. `serde_json`: saklanan sonuçları okuma. `socket2`: soket tamponları. `rustix` (Linux) ve `nix` (macOS): paket bölünmesini yasaklama.
+- `hmac`, `sha2`, `getrandom`: anahtar kanıtı ve rastgele sayılar. `ratatui`: canlı ekran. `serde_json`: saklanan sonuçları okuma. `socket2`: soket tamponları. `rustix` (Linux) ve `nix` (macOS) ve `windows-sys` (Windows): paket bölünmesini yasaklama.
 - `tcp-info-analogs`: yeniden iletim sayısı ve RTT. Yeni ve az kullanılan bir paket olduğu için ilgili kaynağı okundu ve sürümü sabitlendi (`=0.1.0`). Bağımsız denetimden geçmiş değildir.
 
 ## Sınırlar
 
-- **macOS'ta yalnızca loopback üzerinde denendi** (macOS 27.3, Apple M4; aşağıda [macOS denemesi](#macos-denemesi)). Orada denenmeyenler: gerçek bir ağ arayüzü, `ENOBUFS` davranışı (dolu gönderme kuyruğu, loopback'te hiç görülmedi), `discover` ile gerçek yayın, macOS güvenlik duvarı, Terminal.app penceresinde canlı ekran (yalnızca sözde terminalde denendi), fish tamamlama ve yayımlanan paket.
+- **macOS'ta yalnızca loopback üzerinde denendi** (macOS 27.3, Apple M4; aşağıda [macOS denemesi](#macos-denemesi)). Orada denenmeyenler: gerçek bir ağ arayüzü, `ENOBUFS` davranışı (dolu gönderme kuyruğu, loopback'te hiç görülmedi), `discover` ile gerçek yayın, macOS güvenlik duvarı, Terminal.app penceresinde canlı ekran (yalnızca sözde terminalde denendi), fish tamamlama. Mac paketinin Intel bölümü Rosetta ile denendi, gerçek bir Intel Mac'te denenmedi.
+- **Windows'ta elle kullanılmadı**, testler GitHub'ın Windows Server 2022 makinesinde yalnızca loopback üzerinde koşar. Orada canlı ekran, gerçek bir ağ, `discover` ile gerçek yayın ve hız doğruluğu denenmedi. `--key-file` dosyasının izinleri denetlenmez, PowerShell için tamamlama betiği yoktur. Windows Güvenlik Duvarı sunucuya gelen bağlantılar için izin isteyebilir.
 - macOS RTT'yi tam milisaniye olarak verir; "Sender's system" satırındaki RTT kısa hatlarda bu yüzden kabadır. "Latency" satırlarını programın kendisi ölçer, bu sınır onları etkilemez.
-- macOS'ta `127.0.0.1` dinleyen bir sunucu varken aynı portta `--bind 0.0.0.0` ile ikinci bir sunucu hata vermeden açılabilir; aynı makinedeki istemciler o zaman `127.0.0.1` dinleyene bağlanır. Aynı adresin ikinci kez açılması reddedilir.
+- macOS ve Windows'ta `127.0.0.1` dinleyen bir sunucu varken aynı portta `--bind 0.0.0.0` ile ikinci bir sunucu hata vermeden açılabilir; aynı makinedeki istemciler o zaman `127.0.0.1` dinleyene bağlanır. Aynı adresin ikinci kez açılması reddedilir.
 - İki ayrı makine, Wi-Fi ve NAT ile denenmedi. IPv6 yalnızca loopback (`::1`) üzerinde sınandı; `fe80::` gibi arayüze bağlı adresler denenmedi.
 - Doğruluk tek makinede, Linux ağ ad alanlarıyla ölçüldü (aşağıda). `tc netem` ortamda olmadığı için kullanılamadı.
 - Şifreleme yoktur. Anahtar yalnızca kimin test başlatabileceğini belirler; hattı dinleyen biri test trafiğini, isteği ve sonuçları görür, araya giren biri kabul edilmiş testi bozabilir. Anahtar verilmezse `0.0.0.0` dinleyen sunucuya erişebilen herkes test başlatabilir.

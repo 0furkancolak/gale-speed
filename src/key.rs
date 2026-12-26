@@ -84,7 +84,9 @@ fn is_open_to_others(metadata: &fs::Metadata) -> bool {
     metadata.permissions().mode() & GROUP_AND_OTHERS != 0
 }
 
-#[cfg(not(unix))]
+/// shortcut: Windows keeps access lists instead of a mode and they are not read here, the README
+/// says so. To be replaced once a safe crate reads them.
+#[cfg(windows)]
 fn is_open_to_others(_: &fs::Metadata) -> bool {
     false
 }

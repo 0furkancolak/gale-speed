@@ -13,6 +13,7 @@ use crate::cli::DiscoverOptions;
 use crate::connection::{POLL_INTERVAL, is_retryable};
 use crate::display::{print_line, print_lines};
 use crate::error::{Error, Result};
+use crate::platform::is_harmless_receive_error;
 use crate::protocol::{Access, VERSION};
 use crate::random::nonce;
 use message::{Announcement, MESSAGE_LENGTH, Question};
@@ -101,7 +102,10 @@ fn find(address: SocketAddr, timeout: Duration) -> Result<BTreeMap<IpAddr, Annou
                     servers.insert(source.ip(), server);
                 }
             }
-            Err(error) if is_retryable(&error) || error.kind() == io::ErrorKind::ConnectionRefused => {}
+            Err(error)
+                if is_retryable(&error)
+                    || is_harmless_receive_error(&error)
+                    || error.kind() == io::ErrorKind::ConnectionRefused => {}
             Err(error) => return Err(error.into()),
         }
     }

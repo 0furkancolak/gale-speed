@@ -3,8 +3,7 @@
 mod common;
 
 use std::fs;
-use std::net::SocketAddr;
-use std::os::unix::fs::PermissionsExt;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::thread;
@@ -19,17 +18,28 @@ use gale_speed::protocol::{Access, Rejection, Response};
 
 const KEY: &str = "only-for-these-tests";
 const OTHER_KEY: &str = "another-key-for-tests";
-const OWNER_ONLY: u32 = 0o600;
+/// Nobody listens there.
+const NOWHERE: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 1);
 const SHORT_UPLOAD: [&str; 4] = ["--duration", "1", "--direction", "upload"];
 
 /// A file in the test's own directory that is removed with the test.
 struct KeyFile(PathBuf);
 
 impl KeyFile {
-    fn new(name: &str, key: &str, mode: u32) -> Self {
+    fn new(name: &str, key: &str) -> Self {
+        let file = Self::with_default_access(name, key);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            const OWNER_ONLY: u32 = 0o600;
+            fs::set_permissions(&file.0, fs::Permissions::from_mode(OWNER_ONLY)).unwrap();
+        }
+        file
+    }
+
+    fn with_default_access(name: &str, key: &str) -> Self {
         let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
         fs::write(&path, key).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
         Self(path)
     }
 
@@ -42,6 +52,12 @@ impl Drop for KeyFile {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
     }
+}
+
+/// For a server that refuses to start.
+fn start_server_with_key_file(file: &KeyFile) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gale-speed"));
+    command.args(["server", "--port", "0", "--key-file", file.path()]).output().unwrap()
 }
 
 fn run_with_key(server: SocketAddr, key: &str) -> Output {
@@ -58,7 +74,7 @@ fn assert_fails_with(output: &Output, expected: &str) {
 
 #[test]
 fn only_clients_with_the_right_key_may_test() {
-    let file = KeyFile::new("right-key", KEY, OWNER_ONLY);
+    let file = KeyFile::new("right-key", KEY);
     let server = RunningServer::start_with_options(&["--key-file", file.path()]);
     assert_success(&run_with_key(server.address, KEY));
     let with_file = [&SHORT_UPLOAD[..], &["--key-file", file.path()]].concat();
@@ -69,7 +85,7 @@ fn only_clients_with_the_right_key_may_test() {
 
 #[test]
 fn a_made_up_proof_is_refused() {
-    let file = KeyFile::new("made-up", KEY, OWNER_ONLY);
+    let file = KeyFile::new("made-up", KEY);
     let server = RunningServer::start_with_options(&["--key-file", file.path()]);
     let response = request_with_proof(&server.connect(), &tcp_upload(1), [7; 32]);
     assert_eq!(response, Response::Rejected(Rejection::WrongKey));
@@ -83,22 +99,24 @@ fn a_client_with_a_key_does_not_trust_an_open_server() {
 
 #[test]
 fn unusable_key_files_are_refused_before_anything_is_sent() {
-    let readable = KeyFile::new("readable", KEY, 0o644);
-    let short = KeyFile::new("short", "short", OWNER_ONLY);
-    let nowhere = SocketAddr::from(([127, 0, 0, 1], 1));
-    for (path, expected) in
-        [(readable.path(), "chmod 600"), (short.path(), "at least 16"), ("/nonexistent", "/nonexistent")]
-    {
-        assert_fails_with(&run_client(nowhere, &["--key-file", path]), expected);
+    let short = KeyFile::new("short", "short");
+    for (path, expected) in [(short.path(), "at least 16"), ("/nonexistent", "/nonexistent")] {
+        assert_fails_with(&run_client(NOWHERE, &["--key-file", path]), expected);
     }
-    let mut command = client_command(nowhere, &["--key-file", readable.path()]);
+    let mut command = client_command(NOWHERE, &["--key-file", short.path()]);
     let output = wait_for_exit(command.env(KEY_VARIABLE, KEY).spawn().unwrap());
     assert_fails_with(&output, "not both");
-    let server = Command::new(env!("CARGO_BIN_EXE_gale-speed"))
-        .args(["server", "--port", "0", "--key-file", readable.path()])
-        .output()
-        .unwrap();
-    assert_fails_with(&server, "chmod 600");
+    assert_fails_with(&start_server_with_key_file(&short), "at least 16");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_key_file_open_to_others_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let readable = KeyFile::with_default_access("readable", KEY);
+    fs::set_permissions(&readable.0, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_fails_with(&run_client(NOWHERE, &["--key-file", readable.path()]), "chmod 600");
+    assert_fails_with(&start_server_with_key_file(&readable), "chmod 600");
 }
 
 #[test]
