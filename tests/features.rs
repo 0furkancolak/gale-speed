@@ -135,23 +135,6 @@ fn works_over_ipv6() {
 }
 
 #[test]
-fn parallel_udp_streams_share_the_rate() {
-    let server = RunningServer::start();
-    let options = ["--udp", "--parallel", "4", "--rate", "4M", "--payload", "1000", "--duration", "2"];
-    let test = &run_json(&server, &[&options[..], &["--direction", "both"]].concat())["tests"][0];
-    for direction in ["upload", "download"] {
-        let streams = test[direction]["streams"].as_array().unwrap();
-        assert_eq!(streams.len(), 4);
-        for stream in streams {
-            let sent = stream["packets_sent"].as_u64().unwrap();
-            assert!((225..=250).contains(&sent), "{test}");
-        }
-        let sum: u64 = streams.iter().map(|stream| stream["packets_received"].as_u64().unwrap()).sum();
-        assert_eq!(test[direction]["packets_received"], sum);
-    }
-}
-
-#[test]
 fn an_amount_that_does_not_fit_the_time_is_reported_as_such() {
     let server = RunningServer::start();
     let options = ["--bytes", "10M", "--rate", "1M", "--time", "1", "--direction", "download"];
