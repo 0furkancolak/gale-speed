@@ -1,7 +1,7 @@
 //! Operating system differences.
 
-use std::io;
-use std::net::UdpSocket;
+use std::io::{self, Write};
+use std::net::{TcpStream, UdpSocket};
 use std::path::PathBuf;
 
 #[cfg(target_os = "macos")]
@@ -20,6 +20,24 @@ mod errors {
 #[cfg(windows)]
 mod errors {
     pub use windows_sys::Win32::Networking::WinSock::{WSAEMSGSIZE as EMSGSIZE, WSAENOBUFS as ENOBUFS};
+}
+
+#[cfg(test)]
+mod tests;
+
+/// Writes for one poll interval at most, so that the caller can check its deadline.
+pub struct TimedWriter<'a> {
+    stream: &'a TcpStream,
+}
+
+impl<'a> TimedWriter<'a> {
+    pub fn new(stream: &'a TcpStream) -> io::Result<Self> {
+        Ok(Self { stream })
+    }
+
+    pub fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.stream.write(bytes)
+    }
 }
 
 /// macOS fails a UDP send with `ENOBUFS` when the interface queue is full, where Linux

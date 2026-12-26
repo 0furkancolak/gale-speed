@@ -3,7 +3,7 @@
 //! All streams of a direction share one clock. It starts when the sender starts, or when
 //! the first byte of any stream reaches the receiver.
 
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
@@ -12,6 +12,7 @@ use socket2::SockRef;
 use crate::connection::{is_retryable, sleep_towards};
 use crate::error::{Error, Result};
 use crate::flow::Flow;
+use crate::platform::TimedWriter;
 use crate::protocol::{SenderStats, TcpReport};
 use crate::random::incompressible_bytes;
 use crate::settings::Direction;
@@ -37,12 +38,13 @@ pub fn set_buffers<'s>(socket: impl Into<SockRef<'s>>, bytes: u32) -> io::Result
     socket.set_recv_buffer_size(bytes as usize)
 }
 
-pub fn send(mut stream: &TcpStream, flow: &Flow, limits: StreamLimits) -> Result<SenderStats> {
+pub fn send(stream: &TcpStream, flow: &Flow, limits: StreamLimits) -> Result<SenderStats> {
     let chunk = incompressible_bytes(limits.chunk_length(CHUNK_LENGTH));
     let start = flow.start();
     let end = start + flow.total;
     let mut counters = Counters::default();
     let mut sent = 0;
+    let mut writer = TimedWriter::new(stream)?;
     while !flow.is_cancelled() && !limits.is_complete(sent) {
         let now = Instant::now();
         if now >= end {
@@ -56,7 +58,7 @@ pub fn send(mut stream: &TcpStream, flow: &Flow, limits: StreamLimits) -> Result
             sleep_towards(due.min(end));
             continue;
         }
-        match stream.write(&chunk[..limits.next_length(sent, chunk.len())]) {
+        match writer.write(&chunk[..limits.next_length(sent, chunk.len())]) {
             Ok(count) => {
                 flow.add_bytes(count);
                 sent += count as u64;
