@@ -14,6 +14,7 @@ use gale_speed::protocol::{
 };
 use gale_speed::settings::{Direction, TcpSettings, TestSettings, Traffic, Transport, UdpSettings};
 use gale_speed::udp::datagram::hello;
+use serde_json::Value;
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_gale-speed");
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -243,4 +244,14 @@ pub fn read_array<const LENGTH: usize>(mut stream: &TcpStream) -> [u8; LENGTH] {
     let mut message = [0; LENGTH];
     stream.read_exact(&mut message).unwrap();
     message
+}
+
+pub fn run_json(server: &RunningServer, options: &[&str]) -> Value {
+    let output = run_client(server.address, &[options, &["--json"]].concat());
+    assert_success(&output);
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+pub fn number(value: &Value) -> f64 {
+    value.as_f64().unwrap_or_else(|| panic!("not a number: {value}"))
 }

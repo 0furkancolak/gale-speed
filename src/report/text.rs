@@ -115,8 +115,12 @@ fn describe_tcp(measured: &TcpReport) -> String {
 
 /// Starts with a comma, or is empty where the system gave no numbers.
 fn describe_sender(sender: &SenderStats) -> String {
-    let retransmits = sender.retransmits.map(|count| format!(", {count} retransmitted"));
     let round_trip = sender.round_trip.map(|time| format!(", RTT {:.2} ms", millis(time)));
+    let retransmits = match sender.retransmits {
+        Some(count) => Some(format!(", {count} retransmitted")),
+        // Windows counts bytes instead of packets.
+        None => round_trip.is_some().then(|| ", retransmissions not counted".to_owned()),
+    };
     [retransmits, round_trip].into_iter().flatten().collect()
 }
 

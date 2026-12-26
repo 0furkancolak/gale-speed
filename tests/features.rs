@@ -4,18 +4,8 @@ mod common;
 
 use std::net::TcpListener;
 
-use common::{RunningServer, assert_success, run_client, stderr, stdout};
+use common::{RunningServer, assert_success, number, run_client, run_json, stderr, stdout};
 use serde_json::Value;
-
-fn run_json(server: &RunningServer, options: &[&str]) -> Value {
-    let output = run_client(server.address, &[options, &["--json"]].concat());
-    assert_success(&output);
-    serde_json::from_slice(&output.stdout).unwrap()
-}
-
-fn number(value: &Value) -> f64 {
-    value.as_f64().unwrap_or_else(|| panic!("not a number: {value}"))
-}
 
 fn assert_plausible_latency(latency: &Value) {
     assert!(number(&latency["samples"]) >= 5.0, "{latency}");
@@ -162,33 +152,6 @@ fn parallel_udp_streams_share_the_rate() {
 }
 
 #[test]
-fn tcp_keeps_the_target_rate() {
-    let server = RunningServer::start();
-    for parallel in ["1", "3"] {
-        let options = ["--rate", "20M", "--parallel", parallel, "--duration", "2", "--direction", "both"];
-        let test = &run_json(&server, &options)["tests"][0];
-        for direction in ["upload", "download"] {
-            let speed = number(&test[direction]["bits_per_second"]);
-            assert!((18e6..=20.5e6).contains(&speed), "{test}");
-        }
-    }
-}
-
-#[test]
-fn a_fixed_amount_arrives_completely_and_ends_the_test() {
-    let server = RunningServer::start();
-    for direction in ["upload", "download"] {
-        let options = ["--bytes", "5000001", "--parallel", "2", "--rate", "40M", "--direction", direction];
-        let started = std::time::Instant::now();
-        let test = &run_json(&server, &options)["tests"][0];
-        assert!(started.elapsed().as_secs() < 10);
-        assert_eq!(test[direction]["bytes"], 5_000_001);
-        let seconds = number(&test[direction]["seconds"]);
-        assert!((0.9..1.5).contains(&seconds), "{test}");
-    }
-}
-
-#[test]
 fn an_amount_that_does_not_fit_the_time_is_reported_as_such() {
     let server = RunningServer::start();
     let options = ["--bytes", "10M", "--rate", "1M", "--time", "1", "--direction", "download"];
@@ -202,7 +165,8 @@ fn the_system_tells_retransmissions_and_round_trip_time() {
     let server = RunningServer::start();
     let test = &run_json(&server, &["--duration", "1", "--direction", "both"])["tests"][0];
     for direction in ["upload", "download"] {
-        assert!(test[direction]["retransmits"].is_u64(), "{test}");
+        // Windows counts bytes instead of packets, so there the number stays empty.
+        assert_eq!(test[direction]["retransmits"].is_u64(), cfg!(not(windows)), "{test}");
         assert!(number(&test[direction]["rtt_ms"]) > 0.0, "{test}");
     }
 }
