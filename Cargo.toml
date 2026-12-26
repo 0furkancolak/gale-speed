@@ -1,8 +1,8 @@
 [package]
 name = "gale-speed"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
-license = "MIT"
+license = "Apache-2.0"
 repository = "https://github.com/0furkancolak/gale-speed"
 readme = "README.md"
 publish = false

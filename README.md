@@ -28,6 +28,8 @@ scoop bucket add 0furkancolak https://github.com/0furkancolak/scoop-bucket
 scoop install gale-speed
 ```
 
+Kurulum dosyaları [son sürümün sayfasında](https://github.com/0furkancolak/gale-speed/releases/latest): Windows için `-setup.exe`, Debian ve Ubuntu için `.deb`. Windows dosyası imzasız olduğu için ilk açılışta uyarı çıkar.
+
 ### Paketten
 
 Yayımlanan sürümlerin paketleri [Releases](https://github.com/0furkancolak/gale-speed/releases) sayfasındadır: Mac (Apple Silicon ve Intel) ve Windows (x86-64) için `.zip`, x86-64 Linux için `.tar.gz` (Ubuntu 22.04 üzerinde derlenir, glibc 2.35 veya yenisi gerekir). Programın iki makinede de bulunması gerekir.
@@ -298,4 +300,4 @@ Testler yalnızca loopback üzerinde ve boş portlarla çalışır. Canlı ekran
 
 ## Lisans
 
-[MIT](LICENSE). Programın içindeki açık kaynak kütüphanelerin lisansları [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) dosyasındadır.
+[Apache-2.0](LICENSE). Programın içindeki açık kaynak kütüphanelerin lisansları [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) dosyasındadır.

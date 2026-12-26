@@ -27,6 +27,8 @@ scoop bucket add 0furkancolak https://github.com/0furkancolak/scoop-bucket
 scoop install gale-speed
 ```
 
+Installers are on [the page of the latest release](https://github.com/0furkancolak/gale-speed/releases/latest): `-setup.exe` for Windows, `.deb` for Debian and Ubuntu. The Windows file is not signed, so Windows warns when it is opened.
+
 Packages of published versions are on the [Releases](https://github.com/0furkancolak/gale-speed/releases) page: a `.zip` for Macs (Apple Silicon and Intel) and for Windows (x86-64), and a `.tar.gz` for x86-64 Linux with glibc 2.35 or newer. The Mac package is signed and approved by Apple. The Windows package is not signed, so Windows warns when a copy downloaded by hand is opened.
 
 From source, tried with Rust 1.97:
@@ -70,4 +72,4 @@ gale-speed compare                                      # the last two saved res
 
 ## Licence
 
-[MIT](LICENSE). The licences of the libraries inside the program are in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). Please report security problems as described in [SECURITY.md](SECURITY.md).
+[Apache-2.0](LICENSE). The licences of the libraries inside the program are in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). Please report security problems as described in [SECURITY.md](SECURITY.md).
