@@ -13,7 +13,7 @@ use crate::cli::DiscoverOptions;
 use crate::connection::{POLL_INTERVAL, is_retryable};
 use crate::display::{print_line, print_lines};
 use crate::error::{Error, Result};
-use crate::platform::is_harmless_receive_error;
+use crate::platform::{Wait, is_harmless_receive_error, set_read_timeout, within_timeout};
 use crate::protocol::{Access, VERSION};
 use crate::random::nonce;
 use message::{Announcement, MESSAGE_LENGTH, Question};
@@ -85,7 +85,7 @@ fn find(address: SocketAddr, timeout: Duration) -> Result<BTreeMap<IpAddr, Annou
     let own_ip = if is_local { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
     let socket = UdpSocket::bind((own_ip, 0))?;
     socket.set_broadcast(true)?;
-    socket.set_read_timeout(Some(POLL_INTERVAL))?;
+    set_read_timeout(&socket, POLL_INTERVAL)?;
 
     let start = Instant::now();
     let mut asked = 0;
@@ -93,10 +93,10 @@ fn find(address: SocketAddr, timeout: Duration) -> Result<BTreeMap<IpAddr, Annou
     let mut buffer = [0; MESSAGE_LENGTH + 1];
     while start.elapsed() < timeout && servers.len() < MOST_SERVERS {
         if asked < QUESTIONS && start.elapsed() >= REPEAT_INTERVAL * asked {
-            socket.send_to(&question.encode(), address)?;
+            within_timeout(&socket, Wait::ToWrite, || socket.send_to(&question.encode(), address))?;
             asked += 1;
         }
-        match socket.recv_from(&mut buffer) {
+        match within_timeout(&socket, Wait::ToRead, || socket.recv_from(&mut buffer)) {
             Ok((length, source)) => {
                 if let Some(server) = Announcement::decode(&buffer[..length], question) {
                     servers.insert(source.ip(), server);

@@ -3,7 +3,7 @@
 //! All streams of a direction share one clock. It starts when the sender starts, or when
 //! the first byte of any stream reaches the receiver.
 
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,7 @@ use socket2::SockRef;
 use crate::connection::{is_retryable, sleep_towards};
 use crate::error::{Error, Result};
 use crate::flow::Flow;
-use crate::platform::TimedWriter;
+use crate::platform::Timed;
 use crate::protocol::{SenderStats, TcpReport};
 use crate::random::incompressible_bytes;
 use crate::settings::Direction;
@@ -44,7 +44,6 @@ pub fn send(stream: &TcpStream, flow: &Flow, limits: StreamLimits) -> Result<Sen
     let end = start + flow.total;
     let mut counters = Counters::default();
     let mut sent = 0;
-    let mut writer = TimedWriter::new(stream)?;
     while !flow.is_cancelled() && !limits.is_complete(sent) {
         let now = Instant::now();
         if now >= end {
@@ -58,7 +57,7 @@ pub fn send(stream: &TcpStream, flow: &Flow, limits: StreamLimits) -> Result<Sen
             sleep_towards(due.min(end));
             continue;
         }
-        match writer.write(&chunk[..limits.next_length(sent, chunk.len())]) {
+        match Timed(stream).write(&chunk[..limits.next_length(sent, chunk.len())]) {
             Ok(count) => {
                 flow.add_bytes(count);
                 sent += count as u64;
@@ -70,11 +69,11 @@ pub fn send(stream: &TcpStream, flow: &Flow, limits: StreamLimits) -> Result<Sen
     Ok(counters.finish(stream))
 }
 
-pub fn receive(mut stream: &TcpStream, flow: &Flow, limits: StreamLimits) -> Result<TcpReport> {
+pub fn receive(stream: &TcpStream, flow: &Flow, limits: StreamLimits) -> Result<TcpReport> {
     let mut chunk = vec![0; CHUNK_LENGTH];
     let mut tally = Tally::default();
     while !limits.is_complete(tally.arrived) && !has_ended(flow) && !flow.is_cancelled() {
-        match stream.read(&mut chunk) {
+        match Timed(stream).read(&mut chunk) {
             Ok(0) => return Err(Error::Disconnected),
             Ok(count) => {
                 tally.add(flow, count);

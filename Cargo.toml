@@ -29,6 +29,6 @@ nix = { version = "0.32", features = ["net", "socket"] }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }
 
-# Only `platform::forbid_fragments` for Windows has an exception, no safe crate offers that option.
+# Two functions in `platform` have an exception on Windows, no safe crate offers what they call.
 [lints.rust]
 unsafe_code = "deny"

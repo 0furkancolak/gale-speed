@@ -1,5 +1,5 @@
-use std::io::Read;
-use std::net::TcpListener;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::thread;
 use std::time::Duration;
 
@@ -16,11 +16,10 @@ fn a_reader_that_pauses_gets_everything_afterwards() {
     let writer = thread::spawn(move || {
         let stream = TcpStream::connect(address).unwrap();
         prepare(&stream).unwrap();
-        let mut writer = TimedWriter::new(&stream).unwrap();
         let chunk = vec![7; 128 * 1024];
         let (mut sent, mut timeouts) = (0, 0);
         while sent < AMOUNT {
-            match writer.write(&chunk[..chunk.len().min(AMOUNT - sent)]) {
+            match Timed(&stream).write(&chunk[..chunk.len().min(AMOUNT - sent)]) {
                 Ok(count) => sent += count,
                 Err(error) if is_retryable(&error) => timeouts += 1,
                 Err(error) => panic!("after {timeouts} timeouts: {error}"),

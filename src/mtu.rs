@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 
 use crate::connection::{Control, is_retryable};
 use crate::error::{Error, Result};
-use crate::platform::{forbid_fragments, is_harmless_receive_error, is_too_long};
+use crate::platform::{
+    Wait, forbid_fragments, is_harmless_receive_error, is_too_long, set_read_timeout, within_timeout,
+};
 use crate::protocol::Message;
 use crate::udp::datagram::{self, Datagram};
 use crate::udp::is_unreachable;
@@ -79,7 +81,8 @@ impl Prober<'_> {
             self.next_id += 1;
             let sent_at = Instant::now();
             // Refused by this machine, or by a router that reported an earlier probe.
-            if !can_go_on(self.socket.send(&datagram::probe(self.token, id, payload)))? {
+            let probe = datagram::probe(self.token, id, payload);
+            if !can_go_on(within_timeout(self.socket, Wait::ToWrite, || self.socket.send(&probe)))? {
                 continue;
             }
             if self.is_answered(id, sent_at + self.patience)? {
@@ -97,8 +100,9 @@ impl Prober<'_> {
             if remaining.is_zero() {
                 return Ok(false);
             }
-            self.socket.set_read_timeout(Some(remaining))?;
-            let length = match self.socket.recv(&mut buffer) {
+            set_read_timeout(self.socket, remaining)?;
+            let received = within_timeout(self.socket, Wait::ToRead, || self.socket.recv(&mut buffer));
+            let length = match received {
                 Ok(length) => length,
                 Err(error) => {
                     can_go_on(Err(error))?;
@@ -126,13 +130,14 @@ pub fn answer(socket: &UdpSocket, token: u64, control: &mut Control, deadline: I
     let client_ip = control.stream().peer_addr()?.ip().to_canonical();
     let mut buffer = vec![0; LARGEST_PACKET];
     while Instant::now() < deadline {
-        match socket.recv_from(&mut buffer) {
+        match within_timeout(socket, Wait::ToRead, || socket.recv_from(&mut buffer)) {
             Ok((length, source)) => {
                 if let Some((_, Datagram::Probe(id))) = datagram::decode(&buffer[..length], token)
                     && source.ip().to_canonical() == client_ip
                 {
                     // A lost answer is asked for again.
-                    let _ = socket.send_to(&datagram::probe_reply(token, id), source);
+                    let reply = datagram::probe_reply(token, id);
+                    let _ = within_timeout(socket, Wait::ToWrite, || socket.send_to(&reply, source));
                 }
             }
             Err(error) if is_retryable(&error) || is_harmless_receive_error(&error) => {

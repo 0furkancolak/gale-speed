@@ -6,6 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::error::{Error, Result};
+use crate::platform::{self, Timed};
 use crate::protocol::{AbortReason, MESSAGE_LENGTH, Message};
 
 /// Longest time a single blocking call may take, so every loop can check its deadline.
@@ -17,7 +18,7 @@ const DRAIN_LIMIT: Duration = Duration::from_secs(2);
 
 /// Timeouts are set early and once because macOS refuses to change them after a reset.
 pub fn prepare(stream: &TcpStream) -> io::Result<()> {
-    stream.set_read_timeout(Some(POLL_INTERVAL))?;
+    platform::set_read_timeout(stream, POLL_INTERVAL)?;
     stream.set_write_timeout(Some(POLL_INTERVAL))?;
     stream.set_nodelay(true)
 }
@@ -27,14 +28,14 @@ pub fn is_retryable(error: &io::Error) -> bool {
     matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted)
 }
 
-pub fn send_message(mut stream: &TcpStream, message: &[u8]) -> Result<()> {
-    Ok(stream.write_all(message)?)
+pub fn send_message(stream: &TcpStream, message: &[u8]) -> Result<()> {
+    Ok(Timed(stream).write_all(message)?)
 }
 
 /// Reads exactly `LENGTH` bytes. The deadline covers the whole message, so a peer that
 /// drips single bytes cannot extend it.
 pub fn read_message<const LENGTH: usize>(
-    mut stream: &TcpStream,
+    stream: &TcpStream,
     deadline: Instant,
     step: &'static str,
 ) -> Result<[u8; LENGTH]> {
@@ -44,14 +45,8 @@ pub fn read_message<const LENGTH: usize>(
         if Instant::now() >= deadline {
             return Err(Error::Timeout(step));
         }
-        match stream.read(&mut message[filled..]) {
-            Ok(0) => {
-                crate::error::diagnose(&format!(
-                    "end of stream {}",
-                    std::backtrace::Backtrace::force_capture()
-                ));
-                return Err(Error::Disconnected);
-            }
+        match Timed(stream).read(&mut message[filled..]) {
+            Ok(0) => return Err(Error::Disconnected),
             Ok(count) => filled += count,
             Err(error) if is_retryable(&error) => {}
             Err(error) => return Err(error.into()),
@@ -63,7 +58,7 @@ pub fn read_message<const LENGTH: usize>(
 /// Waits one poll interval and fails when the peer, which has nothing to say now, left or
 /// spoke anyway.
 pub fn expect_waiting_peer(stream: &TcpStream) -> Result<()> {
-    match stream.peek(&mut [0]) {
+    match Timed(stream).peek(&mut [0]) {
         Ok(0) => Err(Error::Disconnected),
         Ok(_) => Err(Error::InvalidMessage("not expected before the test starts")),
         Err(error) if is_retryable(&error) => Ok(()),
@@ -86,7 +81,7 @@ pub struct Control {
 
 impl Control {
     pub fn new(stream: TcpStream) -> io::Result<Self> {
-        stream.set_read_timeout(Some(CONTROL_POLL_INTERVAL))?;
+        platform::set_read_timeout(&stream, CONTROL_POLL_INTERVAL)?;
         Ok(Self { stream, buffer: [0; MESSAGE_LENGTH], filled: 0 })
     }
 
@@ -101,14 +96,8 @@ impl Control {
     /// Returns the next message, or `None` when none is complete after a short wait. An
     /// abort from the peer comes back as an error, whatever the caller was waiting for.
     pub fn poll(&mut self) -> Result<Option<Message>> {
-        match self.stream.read(&mut self.buffer[self.filled..]) {
-            Ok(0) => {
-                crate::error::diagnose(&format!(
-                    "end of stream {}",
-                    std::backtrace::Backtrace::force_capture()
-                ));
-                return Err(Error::Disconnected);
-            }
+        match Timed(&self.stream).read(&mut self.buffer[self.filled..]) {
+            Ok(0) => return Err(Error::Disconnected),
             Ok(count) => self.filled += count,
             Err(error) if is_retryable(&error) => {}
             Err(error) => return Err(error.into()),
@@ -144,7 +133,7 @@ impl Control {
     pub fn drain(&mut self) {
         let deadline = Instant::now() + DRAIN_LIMIT;
         while Instant::now() < deadline {
-            match self.stream.read(&mut self.buffer) {
+            match Timed(&self.stream).read(&mut self.buffer) {
                 Ok(0) => return,
                 Ok(_) => {}
                 Err(error) if is_retryable(&error) => {}

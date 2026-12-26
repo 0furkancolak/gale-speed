@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 use crate::connection::{Control, POLL_INTERVAL, is_retryable, sleep_towards};
 use crate::error::{Error, Result};
 use crate::flow::Flow;
-use crate::platform::{is_harmless_receive_error, is_send_queue_full};
+use crate::platform::{
+    Wait, is_harmless_receive_error, is_send_queue_full, set_read_timeout, within_timeout,
+};
 use crate::protocol::UdpReport;
 use crate::settings::{PAYLOAD_LIMITS_BYTES, UdpSettings, share};
 use arrivals::Arrivals;
@@ -79,7 +81,7 @@ fn bind(mut address: SocketAddr) -> io::Result<UdpSocket> {
         address.set_ip(ip.into());
     }
     let socket = UdpSocket::bind(address)?;
-    socket.set_read_timeout(Some(POLL_INTERVAL))?;
+    set_read_timeout(&socket, POLL_INTERVAL)?;
     socket.set_write_timeout(Some(POLL_INTERVAL))?;
     Ok(socket)
 }
@@ -104,7 +106,8 @@ impl UdpChannel {
     pub fn send_hellos(&self) -> Result<()> {
         let Ends::Client(sockets) = &self.ends else { return Ok(()) };
         for (socket, stream) in sockets.iter().zip(0..) {
-            match socket.send(&datagram::hello(self.token, stream)) {
+            let hello = datagram::hello(self.token, stream);
+            match within_timeout(socket, Wait::ToWrite, || socket.send(&hello)) {
                 Ok(_) => {}
                 Err(error) if is_retryable(&error) || is_unreachable(&error) => {}
                 Err(error) => return Err(error.into()),
@@ -122,7 +125,7 @@ impl UdpChannel {
         let mut found = vec![None; self.parallel.into()];
         let mut buffer = [0; RECEIVE_BUFFER_LENGTH];
         while Instant::now() < deadline {
-            match socket.recv_from(&mut buffer) {
+            match within_timeout(&*socket, Wait::ToRead, || socket.recv_from(&mut buffer)) {
                 Ok((length, source)) => {
                     if let Some((stream, Datagram::Hello)) = datagram::decode(&buffer[..length], self.token)
                         && source.ip().to_canonical() == client_ip
@@ -193,8 +196,13 @@ impl UdpChannel {
     fn transmit(&self, stream: u8, packet: &[u8]) -> Result<bool> {
         let stream = usize::from(stream);
         let outcome = match &self.ends {
-            Ends::Client(sockets) => sockets[stream].send(packet),
-            Ends::Server { socket, clients } => socket.send_to(packet, clients[stream]),
+            Ends::Client(sockets) => {
+                let socket = &sockets[stream];
+                within_timeout(socket, Wait::ToWrite, || socket.send(packet))
+            }
+            Ends::Server { socket, clients } => {
+                within_timeout(socket, Wait::ToWrite, || socket.send_to(packet, clients[stream]))
+            }
         };
         match outcome {
             Ok(_) => Ok(true),
@@ -249,7 +257,8 @@ impl UdpChannel {
 
     /// Returns `None` when nothing arrived in time or the datagram is not part of the test.
     fn receive_datagram(&self, inlet: &Inlet, buffer: &mut [u8]) -> Result<Option<(u8, Datagram)>> {
-        let (length, source) = match inlet.socket.recv_from(buffer) {
+        let received = within_timeout(inlet.socket, Wait::ToRead, || inlet.socket.recv_from(buffer));
+        let (length, source) = match received {
             Ok(received) => received,
             Err(error) if is_retryable(&error) || is_harmless_receive_error(&error) => return Ok(None),
             Err(error) => return Err(error.into()),

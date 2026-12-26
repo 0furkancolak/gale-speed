@@ -26,7 +26,6 @@ impl Log {
 
     pub fn write(&self, message: String) {
         let line = format!("{} {message}", utc(SystemTime::now()));
-        crate::error::diagnose(&line);
         let _ = self.lines.try_send(line);
     }
 }
