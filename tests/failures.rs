@@ -2,8 +2,9 @@
 
 mod common;
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::process::Child;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -60,7 +61,8 @@ fn assert_client_fails(server: SocketAddr, options: &[&str], expected: &str) {
 fn wait_until_closed(mut stream: &TcpStream) {
     let mut rest = Vec::new();
     if let Err(error) = stream.read_to_end(&mut rest) {
-        assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset);
+        // Windows also uses the second kind when its own side has unread input.
+        assert!(matches!(error.kind(), ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted), "{error}");
     }
 }
 
@@ -219,6 +221,26 @@ fn stuck_udp_client_loses_its_slot() {
     server.assert_serves_a_test();
 }
 
+#[cfg(unix)]
+fn suspend_process(client: &Child) {
+    let signal = std::process::Command::new("kill").args(["-STOP", &client.id().to_string()]).status();
+    assert!(signal.unwrap().success());
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn suspend_process(client: &Child) {
+    use std::os::windows::io::{AsRawHandle, RawHandle};
+
+    // The documented functions only suspend single threads.
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtSuspendProcess(process: RawHandle) -> i32;
+    }
+    // SAFETY: the handle stays open during the call, which takes no other argument.
+    assert_eq!(unsafe { NtSuspendProcess(client.as_raw_handle()) }, 0);
+}
+
 /// A suspended process keeps its connections open but neither reads nor writes.
 #[test]
 fn suspended_clients_lose_their_slot_in_every_mode() {
@@ -227,8 +249,7 @@ fn suspended_clients_lose_their_slot_in_every_mode() {
         let options = [options, &["--duration", "300"]].concat();
         let mut client = client_command(server.address, &options).spawn().unwrap();
         thread::sleep(UNTIL_TRAFFIC_FLOWS);
-        let signal = std::process::Command::new("kill").args(["-STOP", &client.id().to_string()]).status();
-        assert!(signal.unwrap().success());
+        suspend_process(&client);
         let suspended = Instant::now();
         let log = server.next_log_line();
         let noticed_after = suspended.elapsed();
