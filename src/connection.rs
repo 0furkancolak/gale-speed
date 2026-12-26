@@ -45,7 +45,13 @@ pub fn read_message<const LENGTH: usize>(
             return Err(Error::Timeout(step));
         }
         match stream.read(&mut message[filled..]) {
-            Ok(0) => return Err(Error::Disconnected),
+            Ok(0) => {
+                crate::error::diagnose(&format!(
+                    "end of stream {}",
+                    std::backtrace::Backtrace::force_capture()
+                ));
+                return Err(Error::Disconnected);
+            }
             Ok(count) => filled += count,
             Err(error) if is_retryable(&error) => {}
             Err(error) => return Err(error.into()),
@@ -96,7 +102,13 @@ impl Control {
     /// abort from the peer comes back as an error, whatever the caller was waiting for.
     pub fn poll(&mut self) -> Result<Option<Message>> {
         match self.stream.read(&mut self.buffer[self.filled..]) {
-            Ok(0) => return Err(Error::Disconnected),
+            Ok(0) => {
+                crate::error::diagnose(&format!(
+                    "end of stream {}",
+                    std::backtrace::Backtrace::force_capture()
+                ));
+                return Err(Error::Disconnected);
+            }
             Ok(count) => self.filled += count,
             Err(error) if is_retryable(&error) => {}
             Err(error) => return Err(error.into()),

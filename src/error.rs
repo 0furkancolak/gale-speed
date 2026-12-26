@@ -96,6 +96,7 @@ impl std::error::Error for Error {}
 
 impl From<io::Error> for Error {
     fn from(source: io::Error) -> Self {
+        diagnose(&format!("{source:?} {}", std::backtrace::Backtrace::force_capture()));
         match source.kind() {
             io::ErrorKind::BrokenPipe
             | io::ErrorKind::ConnectionReset
@@ -103,6 +104,17 @@ impl From<io::Error> for Error {
             | io::ErrorKind::ConnectionRefused
             | io::ErrorKind::UnexpectedEof => Self::Disconnected,
             _ => Self::Network(source),
+        }
+    }
+}
+
+/// Temporary.
+pub fn diagnose(text: &str) {
+    use std::io::Write;
+    if let Some(directory) = std::env::var_os("GALE_DIAGNOSE") {
+        let path = std::path::Path::new(&directory).join(format!("{}.txt", std::process::id()));
+        if let Ok(mut file) = std::fs::File::options().append(true).create(true).open(path) {
+            let _ = writeln!(file, "{:?} {text}", std::time::SystemTime::now());
         }
     }
 }
