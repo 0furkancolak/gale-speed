@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{RunningServer, number, run_json};
+use common::{RunningServer, assert_success, number, run_client, run_json, stdout};
 
 #[test]
 fn tcp_keeps_the_target_rate() {
@@ -47,4 +47,37 @@ fn parallel_udp_streams_share_the_rate() {
         let sum: u64 = streams.iter().map(|stream| stream["packets_received"].as_u64().unwrap()).sum();
         assert_eq!(test[direction]["packets_received"], sum);
     }
+}
+
+#[test]
+fn omitted_seconds_are_marked_and_left_out_of_the_result() {
+    let server = RunningServer::start();
+    let options = ["--omit", "1", "--duration", "2", "--udp", "--rate", "1M", "--payload", "1000"];
+    let result = run_json(&server, &[&options[..], &["--direction", "upload"]].concat());
+    let test = &result["tests"][0];
+    let omitted: Vec<bool> = test["intervals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|interval| interval["omitted"].as_bool().unwrap())
+        .collect();
+    assert_eq!(omitted, [true, false, false]);
+    let sent = test["upload"]["packets_sent"].as_u64().unwrap();
+    assert!((225..=250).contains(&sent), "three seconds were counted instead of two: {sent}");
+}
+
+#[test]
+fn udp_sender_keeps_the_target_rate() {
+    let server = RunningServer::start();
+    let options = ["--udp", "--rate", "1M", "--payload", "1000", "--duration", "2", "--direction", "upload"];
+    let output = run_client(server.address, &options);
+    assert_success(&output);
+    let text = stdout(&output);
+    let sent: u64 = text
+        .split_once(" packets (")
+        .and_then(|(before, _)| before.rsplit(' ').next())
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((225..=250).contains(&sent), "{text}");
 }

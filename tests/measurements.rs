@@ -39,22 +39,6 @@ fn udp_reports_loss_reordering_and_jitter_for_both_directions() {
     assert_eq!(interval_lines(&text), 4, "{text}");
 }
 
-#[test]
-fn udp_sender_keeps_the_target_rate() {
-    let server = RunningServer::start();
-    let options = ["--udp", "--rate", "1M", "--payload", "1000", "--duration", "2", "--direction", "upload"];
-    let output = run_client(server.address, &options);
-    assert_success(&output);
-    let text = stdout(&output);
-    let sent: u64 = text
-        .split_once(" packets (")
-        .and_then(|(before, _)| before.rsplit(' ').next())
-        .unwrap()
-        .parse()
-        .unwrap();
-    assert!((225..=250).contains(&sent), "{text}");
-}
-
 /// Sends a hand-made packet pattern, so the exact report is known in advance.
 #[test]
 fn server_counts_losses_reordering_and_duplicates_exactly() {

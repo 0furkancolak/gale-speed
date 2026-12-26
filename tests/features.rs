@@ -81,23 +81,6 @@ fn latency_is_measured_idle_and_under_load() {
 }
 
 #[test]
-fn omitted_seconds_are_marked_and_left_out_of_the_result() {
-    let server = RunningServer::start();
-    let options = ["--omit", "1", "--duration", "2", "--udp", "--rate", "1M", "--payload", "1000"];
-    let result = run_json(&server, &[&options[..], &["--direction", "upload"]].concat());
-    let test = &result["tests"][0];
-    let omitted: Vec<bool> = test["intervals"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|interval| interval["omitted"].as_bool().unwrap())
-        .collect();
-    assert_eq!(omitted, [true, false, false]);
-    let sent = test["upload"]["packets_sent"].as_u64().unwrap();
-    assert!((225..=250).contains(&sent), "three seconds were counted instead of two: {sent}");
-}
-
-#[test]
 fn omit_applies_to_tcp_as_well() {
     let server = RunningServer::start();
     let test = &run_json(&server, &["--omit", "1", "--duration", "1", "--direction", "download"])["tests"][0];
