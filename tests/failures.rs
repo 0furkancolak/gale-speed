@@ -20,9 +20,9 @@ use gale_speed::settings::Direction;
 const LONG_TEST_SECS: u16 = 300;
 /// The idle latency measurement comes first.
 const UNTIL_TRAFFIC_FLOWS: Duration = Duration::from_millis(1500);
-/// The server allows five seconds of silence. This leaves room for a busy machine and is
-/// far below the length of the tests that get stuck.
-const STALL_NOTICED: Duration = Duration::from_secs(12);
+/// The server allows five seconds of silence. This leaves room for a busy machine, which needed
+/// more than twelve seconds once, and is far below the length of the tests that get stuck.
+const STALL_NOTICED: Duration = Duration::from_secs(20);
 
 /// Runs `behaviour` for a single client on a free port.
 fn fake_server(behaviour: impl FnOnce(TcpStream) + Send + 'static) -> SocketAddr {
