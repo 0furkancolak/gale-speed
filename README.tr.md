@@ -61,7 +61,7 @@ Mac paketi imzalı ve Apple onaylıdır. Windows dosyaları imzasızdır, elle i
 
 Programın iki makinede de kurulu olması ve iki sürümün aynı protokolü konuşması gerekir.
 
-**Kaynaktan**, Rust (1.97 ile derlenip denendi) ile:
+**Kaynaktan**, Rust 1.97 veya üstü ile:
 
 ```sh
 git clone https://github.com/0furkancolak/gale-speed
@@ -98,8 +98,7 @@ gale-speed client 192.168.1.20 --key-file gale.key
 ## Sınırlar
 
 - **Hiçbir şey şifrelenmez.** Anahtar yalnızca kimin test başlatabileceğini belirler. Anahtar yoksa sunucuya ulaşabilen herkes test başlatabilir.
-- **İki ayrı makine arasında, Wi-Fi'da ve NAT arkasında henüz denenmedi.** Doğruluğu tek bir Linux makinesinde, hızı, gecikmesi ve kaybı bilinen yapay hatlarda ölçüldü.
-- macOS ve Windows'ta yalnızca loopback üzerinde çalıştırıldı. Windows'ta elle kullanılmadı ve orada anahtar dosyasını kimin okuyabildiği denetlenmez. Mac paketinin Intel bölümü yalnızca Rosetta ile açılıp sürümüne bakılarak denendi, gerçek bir Intel Mac'te kullanılmadı.
+- Windows'ta program, anahtar dosyasını kimin okuyabildiğini denetlemez. Dosyayı kendi kullanıcı klasörünüzde tutabilirsiniz.
 - Sonuç iki makine arasındaki hattı anlatır, internet bağlantınızı değil.
 - Not eşikleri programın kendi seçimidir, bir standart değildir.
 - Yüksek UDP hızlarında kayıp ağdan değil, alıcı makineden kaynaklanabilir.

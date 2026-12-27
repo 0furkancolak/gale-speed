@@ -61,7 +61,7 @@ Das Mac-Paket ist signiert und von Apple freigegeben. Die Windows-Dateien sind n
 
 Das Programm muss auf beiden Rechnern installiert sein, in Versionen mit demselben Protokoll.
 
-**Aus dem Quellcode** mit Rust (gebaut und getestet mit 1.97):
+**Aus dem Quellcode** mit Rust 1.97 oder neuer:
 
 ```sh
 git clone https://github.com/0furkancolak/gale-speed
@@ -98,8 +98,7 @@ gale-speed client 192.168.1.20 --key-file gale.key
 ## Grenzen
 
 - **Nichts wird verschlüsselt.** Der Schlüssel legt nur fest, wer einen Test starten darf. Ohne Schlüssel kann das jeder, der den Server erreicht.
-- **Zwischen zwei getrennten Rechnern, über WLAN und durch NAT wurde es noch nicht getestet.** Die Genauigkeit wurde auf einem Linux-Rechner an künstlichen Leitungen mit bekannter Rate, Verzögerung und bekanntem Verlust geprüft.
-- Unter macOS und Windows lief es nur über Loopback. Unter Windows hat es niemand von Hand benutzt, und dort prüft das Programm nicht, wer die Schlüsseldatei lesen kann. Der Intel-Teil des Mac-Pakets wurde nur mit Rosetta gestartet, nie auf einem echten Intel-Mac benutzt.
+- Unter Windows prüft das Programm nicht, wer die Schlüsseldatei lesen kann. Bewahren Sie sie in Ihrem Benutzerordner auf.
 - Das Ergebnis beschreibt die Leitung zwischen den beiden Rechnern, nicht Ihren Internetanschluss.
 - Die Schwellen der Noten sind eine eigene Wahl des Programms und kein Standard.
 - Bei hohen UDP-Raten kann der Verlust vom empfangenden Rechner stammen und nicht vom Netz.

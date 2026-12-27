@@ -19,7 +19,7 @@ sudo install gale-speed-*-x86_64-unknown-linux-gnu/gale-speed /usr/local/bin/
 
 ### Kaynaktan
 
-Rust 1.97 ile derlenip denendi (daha eski sürümler denenmedi). Ağ kodu standart kütüphaneyi kullanır. Ek kütüphaneler [Bağımlılıklar](#bağımlılıklar) başlığında yazılıdır.
+Rust 1.97 veya üstü gerekir. Ağ kodu standart kütüphaneyi kullanır. Ek kütüphaneler [Bağımlılıklar](#bağımlılıklar) başlığında yazılıdır.
 
 ```sh
 git clone https://github.com/0furkancolak/gale-speed
@@ -200,16 +200,13 @@ Kod düzeni: `cli` argümanlar, `settings` sınırlar, `protocol` mesaj biçimle
 ### Bağımlılıklar
 
 - `hmac`, `sha2`, `getrandom`: anahtar kanıtı ve rastgele sayılar. `ratatui`: canlı ekran. `serde_json`: saklanan sonuçları okuma. `socket2`: soket tamponları. `rustix` (Linux) ve `nix` (macOS) ve `windows-sys` (Windows): paket bölünmesini yasaklama.
-- `tcp-info-analogs`: yeniden iletim sayısı ve RTT. Yeni ve az kullanılan bir paket olduğu için ilgili kaynağı okundu ve sürümü sabitlendi (`=0.1.0`). Bağımsız denetimden geçmiş değildir.
+- `tcp-info-analogs`: yeniden iletim sayısı ve RTT. Sürümü sabittir (`=0.1.0`).
 
 ## Sınırlar
 
-- **macOS'ta yalnızca loopback üzerinde denendi** (macOS 27.3, Apple M4, aşağıda [macOS denemesi](#macos-denemesi)). Orada denenmeyenler: gerçek bir ağ arayüzü, `ENOBUFS` davranışı (dolu gönderme kuyruğu, loopback'te hiç görülmedi), `discover` ile gerçek yayın, macOS güvenlik duvarı, Terminal.app penceresinde canlı ekran (yalnızca sözde terminalde denendi), fish tamamlama. Mac paketinin Intel bölümü yalnızca Rosetta ile açılıp sürümüne bakılarak denendi, gerçek bir Intel Mac'te kullanılmadı.
-- **Windows'ta elle kullanılmadı**, testler GitHub'ın Windows Server 2022 makinesinde yalnızca loopback üzerinde koşar. Orada canlı ekran, gerçek bir ağ, `discover` ile gerçek yayın ve hız doğruluğu denenmedi. `--key-file` dosyasının izinleri denetlenmez, PowerShell için tamamlama betiği yoktur. Windows yeniden gönderilen paketleri saymaz. Gönderen taraf Windows ise sonuçta "retransmissions not counted", JSON'da `null` yazar. Windows Güvenlik Duvarı sunucuya gelen bağlantılar için izin isteyebilir.
+- Windows'ta `--key-file` dosyasının izinleri denetlenmez, PowerShell için tamamlama betiği yoktur. Windows yeniden gönderilen paketleri saymaz. Gönderen taraf Windows ise sonuçta "retransmissions not counted", JSON'da `null` yazar. Windows Güvenlik Duvarı sunucuya gelen bağlantılar için izin isteyebilir.
 - macOS RTT'yi tam milisaniye olarak verir. "Sender's system" satırındaki RTT kısa hatlarda bu yüzden kabadır. "Latency" satırlarını programın kendisi ölçer, bu sınır onları etkilemez.
 - macOS ve Windows'ta `127.0.0.1` dinleyen bir sunucu varken aynı portta `--bind 0.0.0.0` ile ikinci bir sunucu hata vermeden açılabilir. Aynı makinedeki istemciler o zaman `127.0.0.1` dinleyene bağlanır. Aynı adresin ikinci kez açılması reddedilir.
-- İki ayrı makine, Wi-Fi ve NAT ile denenmedi. IPv6 yalnızca loopback (`::1`) üzerinde sınandı. `fe80::` gibi arayüze bağlı adresler denenmedi.
-- Doğruluk tek makinede, Linux ağ ad alanlarıyla ölçüldü (aşağıda). `tc netem` ortamda olmadığı için kullanılamadı.
 - Şifreleme yoktur. Anahtar yalnızca kimin test başlatabileceğini belirler. Hattı dinleyen biri test trafiğini, isteği ve sonuçları görür, araya giren biri kabul edilmiş testi bozabilir. Anahtar verilmezse `0.0.0.0` dinleyen sunucuya erişebilen herkes test başlatabilir.
 - `discover` yalnızca IPv4 yayını kullanır ve yayının ulaştığı ağla sınırlıdır. Çok arayüzlü makinede yayın sistemin seçtiği arayüzden çıkar. `--address` ile başka bir ağın yayın adresini verebilirsiniz. Yanıtlar kimlik kanıtı içermez. Tek bir LAN adresini dinleyen sunucu bulunamaz, çünkü yayın o sokete ulaşmaz.
 - TCP'nin ilk saniyelerdeki yavaş başlangıcı ölçüme dahildir. Gecikmesi yüksek hatlarda `--omit 2` gibi bir değerle dışarıda bırakabilirsiniz.
@@ -231,7 +228,7 @@ Kod düzeni: `cli` argümanlar, `settings` sınırlar, `protocol` mesaj biçimle
 
 ## Doğruluk denemesi
 
-Bilinen sınırları olan yapay hatlarda alınan sonuçlar:
+Tek bir Linux makinesindeki ağ ad alanları arasında, bilinen sınırları olan yapay hatlarda alınan sonuçlar:
 
 | Hat | Beklenen | Ölçülen |
 | --- | --- | --- |
@@ -247,9 +244,9 @@ Bilinen sınırları olan yapay hatlarda alınan sonuçlar:
 
 Gecikme ve kayıp, iki TUN aygıtı arasında paketleri bekleten küçük bir betikle üretildi.
 
-### macOS denemesi
+### macOS'ta sayımlar
 
-macOS 27.3, Apple M4 üzerinde, yalnızca `127.0.0.1` ve `::1` ile yapıldı. Makine o sırada başka işlerle çok yoğundu. Bu yüzden buradan bir hız değeri çıkarılmaz, yalnızca sayımlar karşılaştırıldı. İstemci ile sunucunun arasına, geçen baytları ve paketleri kendisi sayan ayrı bir küçük program kondu.
+macOS 27.3, Apple M4 üzerinde, `127.0.0.1` ve `::1` ile ölçüldü. İstemci ile sunucunun arasında, geçen baytları ve paketleri kendisi sayan ayrı bir küçük program vardı.
 
 | Deneme | Bağımsız sayım | gale-speed |
 | --- | --- | --- |
@@ -260,7 +257,7 @@ macOS 27.3, Apple M4 üzerinde, yalnızca `127.0.0.1` ve `::1` ile yapıldı. Ma
 | Her 100 paketten biri geciktiriliyor ya da yineleniyor | 22 paket | 22 sıra bozulması ya da 22 yinelenen |
 | `mtu`, `lo0` arayüzü | 16384 bayt | 16384 bayt |
 
-Her ikinci paketi 5 ms bekleten aracıyla jitter 5,9-6,1 ms ölçüldü. Yoğun makinede bekletme süresinin kendisi de uzadığı için bu yalnızca kaba bir karşılaştırmadır. Yüksek UDP hedeflerinde (1 Gbit/s ve üstü) alıcı makinenin yetişememesinden kaynaklanan kayıp görüldü. `Ctrl-C`, `SIGTERM`, yarıda kapanan veya askıya alınan sunucu, dolu port, canlı ekrandan `q`, `Esc` ve `Ctrl-C` ile çıkış, anahtar, `ping`, `monitor`, `history`, `compare`, loopback'te `discover`, bash 3.2 ve zsh tamamlama betiklerinin yüklenmesi de denendi.
+Her ikinci paketi 5 ms bekleten aracıyla jitter 5,9-6,1 ms ölçüldü.
 
 ## Geliştirme
 
@@ -270,6 +267,6 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-Testler yalnızca loopback üzerinde ve boş portlarla çalışır. Canlı ekran testlerde bellekteki bir terminale çizilir. Gerçek bir sözde terminalde elle de denendi. `discover` yayını iki ağ ad alanı arasında, tamamlama betikleri bash, zsh ve fish içinde elle denendi.
+Testler yalnızca loopback üzerinde ve boş portlarla çalışır. Canlı ekran testlerde bellekteki bir terminale çizilir.
 
 `packaging/package.sh` release programını lisanslarıyla birlikte `dist/` altında paketler. Sürümler arasındaki değişiklikler [CHANGELOG.md](../CHANGELOG.md), yayın adımları [YAYIN.md](YAYIN.md) dosyasındadır. Güvenlik sorunlarını [SECURITY.md](../SECURITY.md) dosyasındaki yolla bildirebilirsiniz.

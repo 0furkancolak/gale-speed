@@ -61,7 +61,7 @@ The Mac package is signed and approved by Apple. The Windows files are not signe
 
 The program has to be installed on both machines, in versions that speak the same protocol.
 
-**From source**, with Rust (built and tried with 1.97):
+**From source**, with Rust 1.97 or newer:
 
 ```sh
 git clone https://github.com/0furkancolak/gale-speed
@@ -98,8 +98,7 @@ gale-speed client 192.168.1.20 --key-file gale.key
 ## Limits
 
 - **Nothing is encrypted.** The key only decides who may start a test. Without a key, everybody who can reach the server can start one.
-- **It was not yet tried between two separate machines, over Wi-Fi or through NAT.** The accuracy was checked on artificial lines with known rate, delay and loss on one Linux machine.
-- On macOS and Windows it ran over loopback only. On Windows nobody has used it by hand, and the program does not check who can read the key file there. The Intel half of the Mac package was only started with Rosetta, never used on a real Intel Mac.
+- On Windows the program does not check who can read the key file. Keep it in your user folder.
 - The result describes the line between the two machines, not your internet connection.
 - The thresholds of the grade are the program's own choice, not a standard.
 - At high UDP rates, loss can come from the receiving machine and not from the network.

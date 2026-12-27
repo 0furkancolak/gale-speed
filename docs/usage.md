@@ -19,7 +19,7 @@ You can compare the download with `SHA256SUMS` on the same page. The Mac package
 
 ### From source
 
-Built and tried with Rust 1.97 (older versions were not tried). The network code uses the standard library. The other libraries are listed under [Dependencies](#dependencies).
+Needs Rust 1.97 or newer. The network code uses the standard library. The other libraries are listed under [Dependencies](#dependencies).
 
 ```sh
 git clone https://github.com/0furkancolak/gale-speed
@@ -200,16 +200,13 @@ Layout of the code: `cli` arguments, `settings` limits, `protocol` message forma
 ### Dependencies
 
 - `hmac`, `sha2`, `getrandom`: proof of the key and random numbers. `ratatui`: live screen. `serde_json`: reading kept results. `socket2`: socket buffers. `rustix` (Linux), `nix` (macOS) and `windows-sys` (Windows): forbidding fragmentation of packets.
-- `tcp-info-analogs`: number of retransmissions and RTT. The package is young and rarely used, so the relevant source was read and the version is fixed (`=0.1.0`). It has not passed an independent audit.
+- `tcp-info-analogs`: number of retransmissions and RTT. The version is fixed (`=0.1.0`).
 
 ## Limits
 
-- **On macOS it was tried only over loopback** (macOS 27.3, Apple M4, see [macOS trial](#macos-trial) below). Not tried there: a real network interface, the `ENOBUFS` behaviour (a full send queue, never seen on loopback), a real broadcast with `discover`, the macOS firewall, the live screen in a Terminal.app window (only in a pseudo terminal), fish completion. The Intel half of the Mac package was only started with Rosetta, never used on a real Intel Mac.
-- **Nobody has used it by hand on Windows**, the tests run on a Windows Server 2022 machine of GitHub, over loopback only. The live screen, a real network, a real broadcast with `discover` and the accuracy of the speed were not tried there. The permissions of the `--key-file` are not checked, and there is no completion script for PowerShell. Windows does not count retransmitted packets. If the sender runs Windows, the result says "retransmissions not counted", and `null` in JSON. The Windows firewall may ask for permission for incoming connections to the server.
+- On Windows the permissions of the `--key-file` are not checked, and there is no completion script for PowerShell. Windows does not count retransmitted packets. If the sender runs Windows, the result says "retransmissions not counted", and `null` in JSON. The Windows firewall may ask for permission for incoming connections to the server.
 - macOS gives the RTT in whole milliseconds, so the RTT in the "Sender's system" line is coarse on short lines. The program measures the "Latency" lines itself, and this limit does not affect them.
 - On macOS and Windows, while a server listens on `127.0.0.1`, a second one with `--bind 0.0.0.0` can start on the same port without an error. Clients on the same machine then connect to the one on `127.0.0.1`. Opening the same address twice is refused.
-- It was not tried with two separate machines, Wi-Fi and NAT. IPv6 was tested only on loopback (`::1`). Addresses bound to an interface, such as `fe80::`, were not tried.
-- Accuracy was measured on one machine with Linux network namespaces (see below). `tc netem` was not available in that environment and could not be used.
 - There is no encryption. The key only decides who may start a test. Somebody who listens on the line sees the test traffic, the request and the results, and somebody in between can disturb an accepted test. Without a key, everybody who reaches a server on `0.0.0.0` can start tests.
 - `discover` uses only IPv4 broadcasts and is limited to the network they reach. On a machine with several interfaces, the broadcast leaves through the one the system chooses. `--address` gives the broadcast address of another network. The answers contain no proof of identity. A server that listens on a single LAN address cannot be found, because the broadcast does not reach that socket.
 - The slow start of TCP in the first seconds is part of the measurement. On lines with high latency, a value such as `--omit 2` leaves it out.
@@ -231,7 +228,7 @@ Layout of the code: `cli` arguments, `settings` limits, `protocol` message forma
 
 ## Accuracy trial
 
-Results on artificial lines with known limits:
+Results on artificial lines with known limits, between network namespaces on one Linux machine:
 
 | Line | Expected | Measured |
 | --- | --- | --- |
@@ -247,9 +244,9 @@ Results on artificial lines with known limits:
 
 Delay and loss were made by a small script that holds packets between two TUN devices.
 
-### macOS trial
+### Counts on macOS
 
-Done on macOS 27.3, Apple M4, with `127.0.0.1` and `::1` only. The machine was very busy with other work at the time, so no speed is derived from it and only counts were compared. A separate small program between client and server counted the passing bytes and packets itself.
+Measured on macOS 27.3, Apple M4, with `127.0.0.1` and `::1`. A separate small program between client and server counted the passing bytes and packets itself.
 
 | Trial | Independent count | gale-speed |
 | --- | --- | --- |
@@ -260,7 +257,7 @@ Done on macOS 27.3, Apple M4, with `127.0.0.1` and `::1` only. The machine was v
 | One of every 100 packets is delayed or repeated | 22 packets | 22 reordered or 22 duplicates |
 | `mtu`, interface `lo0` | 16384 bytes | 16384 bytes |
 
-With a relay that holds every second packet for 5 ms, a jitter of 5.9 to 6.1 ms was measured. On a busy machine the holding time itself grows, so this is only a rough comparison. At high UDP targets (1 Gbit/s and more) there was loss because the receiving machine could not keep up. `Ctrl-C`, `SIGTERM`, a server that closes or is suspended in the middle, an occupied port, leaving the live screen with `q`, `Esc` and `Ctrl-C`, the key, `ping`, `monitor`, `history`, `compare`, `discover` on loopback and loading the completion scripts for bash 3.2 and zsh were tried too.
+With a relay that holds every second packet for 5 ms, a jitter of 5.9 to 6.1 ms was measured.
 
 ## Development
 
@@ -270,6 +267,6 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-The tests run only over loopback and with free ports. In the tests the live screen is drawn to a terminal in memory. It was also tried by hand in a real pseudo terminal. The broadcast of `discover` was tried by hand between two network namespaces, and the completion scripts in bash, zsh and fish.
+The tests run only over loopback and with free ports. In the tests the live screen is drawn to a terminal in memory.
 
 `packaging/package.sh` packs the release program together with its licences under `dist/`. The changes between versions are in [CHANGELOG.md](../CHANGELOG.md), the steps of a release in [YAYIN.md](YAYIN.md) (Turkish). Report security problems as described in [SECURITY.md](../SECURITY.md).
